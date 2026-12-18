@@ -229,7 +229,11 @@ static const NSTimeInterval FDViabilityGrace = 20.0;
 			break;
 		}
 		case nw_connection_state_waiting:
-			// No usable route yet; Network.framework retries by itself until the connect timer fires.
+			// A refused certificate also lands here, and retrying cannot change the answer: report it now.
+			// Anything else means no usable route yet; Network.framework retries until the connect timer fires.
+			if (self.trustFailure || (error && nw_error_get_error_domain(error) == nw_error_domain_tls)) {
+				[self failWithError:[self errorFromNetworkError:error]];
+			}
 			break;
 		case nw_connection_state_failed:
 			[self failWithError:[self errorFromNetworkError:error]];
