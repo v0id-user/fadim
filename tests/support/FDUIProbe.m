@@ -38,11 +38,14 @@
  *   expect-unread <chat> <n>          fail unless the chat has n unviewed messages
  *   expect-flag <chat> <nick> <op|voice|none>
  *   save-text <chat> <file>           write the message view's text to the out folder
+ *   stats <label>                     report memory footprint and CPU time used so far
  *   events                            report the contact-alert events generated so far
  *   reset-events
  *   expect-events <eventID> <n>       fail unless the event was generated n times
  *   scroll <chat> <top|bottom|up N>   scroll the message view
  *   expect-at-bottom <chat> / expect-not-at-bottom <chat>
+ *   js <chat> <expression>            report the value of a JavaScript expression in the message view
+ *   view-state <chat>                 report the message view's queue length and readiness
  *   expect-alert <s> <text>           wait for a modal alert whose message contains the text
  *   alert-button <title>              press a button of the open modal alert
  *   signal <name>                     create <out>/signal-<name> for the test driver
@@ -54,7 +57,9 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #import <dlfcn.h>
+#import <mach/mach.h>
 #import <objc/runtime.h>
+#import <sys/resource.h>
 
 /// The Adium objects the probe talks to, declared here so the probe needs none of their headers.
 @interface NSObject (FDProbeAdium)
@@ -404,6 +409,14 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 	} else if ([command isEqualToString:@"save-text"]) {
 		NSArray *w = FDWords(argument, 1);
 		[FDChatText(FDChat(w[0])) writeToFile:[gOut stringByAppendingPathComponent:w[1]] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+	} else if ([command isEqualToString:@"stats"]) {
+		task_vm_info_data_t vm;
+		mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+		uint64_t footprint = (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &count) == KERN_SUCCESS) ? vm.phys_footprint : 0;
+		struct rusage usage;
+		getrusage(RUSAGE_SELF, &usage);
+		double cpu = usage.ru_utime.tv_sec + usage.ru_utime.tv_usec / 1e6 + usage.ru_stime.tv_sec + usage.ru_stime.tv_usec / 1e6;
+		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs", argument, footprint / 1048576.0, cpu]);
 	} else if ([command isEqualToString:@"events"]) {
 		for (NSString *eventID in gEvents) FDReport([NSString stringWithFormat:@"event %@ x%lu", eventID, (unsigned long)[gEvents countForObject:eventID]]);
 	} else if ([command isEqualToString:@"reset-events"]) {
@@ -425,6 +438,13 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		BOOL atBottom = [state isEqualToString:@"bottom"];
 		if (atBottom != [command isEqualToString:@"expect-at-bottom"]) FDFail([NSString stringWithFormat:@"%@: %@ is %@", command, argument, state]);
 		else FDReport([NSString stringWithFormat:@"scroll %@ %@", argument, state]);
+	} else if ([command isEqualToString:@"view-state"]) {
+		id controller = [[[FDChat(argument) chatContainer] messageViewController] messageDisplayController];
+		FDReport([NSString stringWithFormat:@"view-state %@ queued=%@ webViewReady=%@ documentReady=%@", argument,
+		          [[controller valueForKey:@"contentQueue"] valueForKey:@"@count"], [controller valueForKey:@"webViewIsReady"], [controller valueForKey:@"documentIsReady"]]);
+	} else if ([command isEqualToString:@"js"]) {
+		NSArray *w = FDWords(argument, 1);
+		FDReport([NSString stringWithFormat:@"js %@ = %@", w[0], FDJS(FDChat(w[0]), w[1])]);
 	} else if ([command isEqualToString:@"expect-alert"]) {
 		NSArray *w = FDWords(argument, 1);
 		NSString *text = w[1];

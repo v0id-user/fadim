@@ -17,6 +17,7 @@ server is missing is reported as SKIP, never as a pass.
 from __future__ import annotations
 
 import os
+import selectors
 import shutil
 import socket
 import subprocess
@@ -135,6 +136,56 @@ class Peer:
 # Servers
 
 
+class Crowd:
+    """Many quiet channel members on one thread: they register, join, answer PINGs and discard
+    everything else, so hundreds of them cost the test driver almost nothing."""
+
+    def __init__(self, nick_prefix: str, count: int, port: int, channel: str):
+        self.socks: list[socket.socket] = []
+        for i in range(count):
+            sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+            nick = f"{nick_prefix}{i:03d}"
+            sock.sendall(f"NICK {nick}\r\nUSER {nick} 0 * :Fadim test member\r\nJOIN {channel}\r\n".encode())
+            sock.setblocking(False)
+            self.socks.append(sock)
+        self.selector = selectors.DefaultSelector()
+        for sock in self.socks:
+            self.selector.register(sock, selectors.EVENT_READ, bytearray())
+        self.running = True
+        threading.Thread(target=self._drain, daemon=True).start()
+
+    def _drain(self) -> None:
+        while self.running:
+            for key, _ in self.selector.select(timeout=0.5):
+                try:
+                    data = key.fileobj.recv(65536)
+                except (BlockingIOError, InterruptedError):
+                    continue
+                except OSError:
+                    data = b""
+                if not data:
+                    self.selector.unregister(key.fileobj)
+                    continue
+                buffer = key.data
+                buffer += data
+                while b"\r\n" in buffer:
+                    line, _, rest = bytes(buffer).partition(b"\r\n")
+                    buffer[:] = rest
+                    if line.startswith(b"PING "):
+                        try:
+                            key.fileobj.sendall(b"PONG " + line[5:] + b"\r\n")
+                        except OSError:
+                            pass
+
+    def close(self) -> None:
+        self.running = False
+        for sock in self.socks:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
 class Ergo:
     def __init__(self, work: Path):
         self.binary = find_tool("ergo")
@@ -227,8 +278,9 @@ class App:
         return self.proc.returncode, output
 
 
-def probe_script(*lines: str) -> str:
-    return "\n".join(["wait 1", "debug-log", *lines, "quit", ""])
+def probe_script(*lines: str, debug_log: bool = True) -> str:
+    # The debug log records every IRC line; scenarios that measure speed leave it off.
+    return "\n".join(["wait 1", *(["debug-log"] if debug_log else []), *lines, "quit", ""])
 
 
 # ---------------------------------------------------------------------------------------------
@@ -446,11 +498,74 @@ def scenario_bouncer(ctx) -> list[str]:
     return failures
 
 
+def scenario_busy(ctx) -> list[str]:
+    """A busy channel: hundreds of members, a burst of messages, and a view that stays where the
+    user scrolled while new messages arrive."""
+    members = int(os.environ.get("FADIM_BUSY_MEMBERS", "300"))
+    burst = int(os.environ.get("FADIM_BUSY_MESSAGES", "1000"))
+    ergo = ctx.ergo()
+    peer = ctx.peer("peer", ergo.port)
+    peer.send("JOIN #busy")
+    peer.expect(lambda l: " 366 peer #busy " in l, "NAMES end")
+    last = f"member{members - 1:03d}"
+    ctx.crowd("member", members, ergo.port, "#busy")
+    peer.expect(lambda l: f":{last}!" in l and "JOIN #busy" in l, "the last member joining", timeout=120)
+
+    app = ctx.app(probe_script(
+        f"irc-account fadimbusy 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "stats idle",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #busy",
+        f"wait-participant #busy 60 {last}",
+        "stats joined",
+        "signal joined",
+        f"wait-text #busy {os.environ.get('FADIM_BUSY_WAIT', '180')} burst {burst} end",
+        "signal burst-shown",
+        "stats burst",
+        f"expect-count #busy 1 burst {burst // 2} end",
+        "expect-at-bottom #busy",
+        "scroll #busy up 40",
+        "expect-not-at-bottom #busy",
+        "signal reading",
+        "wait-text #busy 30 written while reading",
+        "expect-not-at-bottom #busy",
+        "scroll #busy bottom",
+        "expect-at-bottom #busy",
+        "wait 5",
+        "stats settled",
+        "irc-disconnect",
+        "wait-offline 10",
+        debug_log=bool(os.environ.get("FADIM_BUSY_DEBUG_LOG")),
+    ), limit=400)
+
+    failures: list[str] = []
+    try:
+        ctx.wait_signal("joined", 120)
+        start = time.time()
+        for n in range(1, burst + 1):
+            peer.send(f"PRIVMSG #busy :burst {n} end")
+        ctx.wait_signal("burst-shown", 200)
+        print(f"  busy: {members} members; {burst} messages on screen {time.time() - start:.1f}s after the first was sent")
+        ctx.wait_signal("reading", 60)
+        peer.send("PRIVMSG #busy :written while reading")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    for line in output.splitlines():
+        if line.startswith("stats "):
+            print(f"  busy: {line}")
+    return failures
+
+
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
     "tls-trust": (scenario_tls_trust, ["ergo"]),
     "sasl": (scenario_sasl, ["ergo"]),
     "bouncer": (scenario_bouncer, ["ergo", "soju", "sojudb"]),
+    "busy": (scenario_busy, ["ergo"]),
 }
 
 
@@ -463,6 +578,7 @@ class Context:
         self.work = Path(tempfile.mkdtemp(prefix=f"fadim-{name}-"))
         self.servers: list = []
         self.peers: list[Peer] = []
+        self.crowds: list[Crowd] = []
         self.app_status: int | None = None
         self.app_output = ""
 
@@ -482,6 +598,11 @@ class Context:
         peer = Peer(nick, port, self.out / f"peer-{nick}.log", password)
         self.peers.append(peer)
         return peer
+
+    def crowd(self, nick_prefix: str, count: int, port: int, channel: str) -> Crowd:
+        crowd = Crowd(nick_prefix, count, port, channel)
+        self.crowds.append(crowd)
+        return crowd
 
     def app(self, script: str, limit: int = 120) -> App:
         return App(self.app_path, self.probe, self.out / "app", script, limit)
@@ -504,6 +625,8 @@ class Context:
     def close(self) -> None:
         for peer in self.peers:
             peer.close()
+        for crowd in self.crowds:
+            crowd.close()
         for server in self.servers:
             server.stop()
             for log in server.dir.glob("*.log"):
