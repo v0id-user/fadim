@@ -1,0 +1,458 @@
+#import "FDTest.h"
+#import "FDIRCSession.h"
+
+/// Records everything a session reports, so tests can feed server lines and check the outcome.
+@interface FDRecorder : NSObject <FDIRCSessionDelegate>
+@property (nonatomic) NSMutableArray<NSString *> *sent;
+@property (nonatomic) NSMutableArray<NSString *> *logged;
+@property (nonatomic) NSMutableArray<FDIRCEvent *> *events;
+@property (nonatomic) NSMutableArray<FDIRCChatMessage *> *messages;
+@property (nonatomic) NSError *disconnectError;
+@property (nonatomic) BOOL disconnected;
+@property (nonatomic) BOOL registered;
+@property (nonatomic) BOOL ready;
+@property (nonatomic) NSMutableDictionary<NSString *, NSDate *> *lastSeen;
+@end
+
+/// Stands in for the socket: every line the session writes lands in the recorder, unredacted.
+@interface FDTestConnection : FDIRCConnection
+@property (nonatomic, weak) FDRecorder *recorder;
+@end
+
+@implementation FDTestConnection
+- (void)sendLineData:(NSData *)line
+{
+	[self.recorder.sent addObject:[[NSString alloc] initWithData:line encoding:NSUTF8StringEncoding]];
+}
+@end
+
+@implementation FDRecorder
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		_sent = [NSMutableArray array];
+		_logged = [NSMutableArray array];
+		_events = [NSMutableArray array];
+		_messages = [NSMutableArray array];
+		_lastSeen = [NSMutableDictionary dictionary];
+	}
+	return self;
+}
+- (void)sessionDidRegister:(FDIRCSession *)session { self.registered = YES; }
+- (void)sessionIsReady:(FDIRCSession *)session { self.ready = YES; }
+- (void)session:(FDIRCSession *)session didDisconnectWithError:(NSError *)error { self.disconnected = YES; self.disconnectError = error; }
+- (void)session:(FDIRCSession *)session didReceiveMessage:(FDIRCChatMessage *)message { [self.messages addObject:message]; }
+- (void)session:(FDIRCSession *)session didReceiveEvent:(FDIRCEvent *)event { [self.events addObject:event]; }
+- (void)session:(FDIRCSession *)session logLine:(NSString *)line outgoing:(BOOL)outgoing { if (outgoing) [self.logged addObject:line]; }
+- (NSDate *)session:(FDIRCSession *)session lastSeenDateForConversation:(NSString *)conversation { return self.lastSeen[conversation.lowercaseString]; }
+- (FDIRCEvent *)lastEventOfType:(FDIRCEventType)type
+{
+	for (FDIRCEvent *event in self.events.reverseObjectEnumerator) if (event.type == type) return event;
+	return nil;
+}
+@end
+
+static FDIRCSession *MakeSession(FDRecorder *recorder, void (^configure)(FDIRCSessionConfiguration *configuration))
+{
+	FDIRCSessionConfiguration *configuration = [[FDIRCSessionConfiguration alloc] init];
+	configuration.host = @"irc.example.net";
+	configuration.nickname = @"me";
+	configuration.username = @"me";
+	configuration.realname = @"Me";
+	configuration.floodBurst = 1000; // tests send without waiting
+	if (configure) configure(configuration);
+	FDIRCSession *session = [[FDIRCSession alloc] initWithConfiguration:configuration];
+	session.delegate = recorder;
+	FDTestConnection *connection = [[FDTestConnection alloc] initWithHost:configuration.host port:configuration.port useTLS:NO
+	                                                   pinnedFingerprints:[NSSet set] queue:dispatch_get_main_queue()];
+	connection.recorder = recorder;
+	[session setValue:connection forKey:@"connection"];
+	return session;
+}
+
+/// A session that went through CAP and registration with the given capabilities.
+// Registers a session and keeps everything it sent along the way.
+static FDIRCSession *RegisterSession(FDRecorder *recorder, NSString *caps)
+{
+	FDIRCSession *session = MakeSession(recorder, nil);
+	[session connectionDidOpen:session.connection];
+	[session handleLine:[@":irc.example.net CAP * LS :" stringByAppendingString:caps]];
+	[session handleLine:[@":irc.example.net CAP me ACK :" stringByAppendingString:caps]];
+	[session handleLine:@":irc.example.net 001 me :Welcome"];
+	[session handleLine:@":irc.example.net 005 me PREFIX=(qaohv)~&@%+ CHANTYPES=# CHANMODES=beI,k,l,imnpst CASEMAPPING=rfc1459 NETWORK=Example :are supported"];
+	[session handleLine:@":irc.example.net 376 me :End of MOTD"];
+	return session;
+}
+
+static FDIRCSession *RegisteredSession(FDRecorder *recorder, NSString *caps)
+{
+	FDIRCSession *session = RegisterSession(recorder, caps);
+	[recorder.sent removeAllObjects];
+	return session;
+}
+
+FD_TEST(registersWithCapabilitiesAndEndsNegotiation)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, nil);
+	[session connectionDidOpen:session.connection];
+	FDExpectEqualObjects(recorder.sent.firstObject, @"CAP LS 302");
+	[session handleLine:@":irc.example.net CAP * LS * :multi-prefix server-time sasl=PLAIN"];
+	FDExpectEqual(recorder.sent.count, 1); // waits for the last LS line
+	[session handleLine:@":irc.example.net CAP * LS :echo-message unknown-cap"];
+	FDExpect([recorder.sent containsObject:@"NICK me"]);
+	FDExpect([recorder.sent containsObject:@"USER me 0 * Me"]);
+	FDExpect([recorder.sent containsObject:@"CAP REQ :multi-prefix server-time echo-message"]);
+	FDExpect(![recorder.sent containsObject:@"CAP END"]);
+	[session handleLine:@":irc.example.net CAP me ACK :multi-prefix server-time echo-message"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"CAP END");
+	FDExpect([session hasCapability:@"echo-message"]);
+	FDExpect(![session hasCapability:@"unknown-cap"]);
+	[session handleLine:@":irc.example.net 001 me_ :Welcome"];
+	FDExpect(recorder.registered);
+	FDExpectEqualObjects(session.nickname, @"me_");
+}
+
+FD_TEST(authenticatesWithSASLPlain)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *c) {
+		c.password = @"secret";
+		c.saslUsername = @"account";
+	});
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":srv CAP * LS :sasl=PLAIN,EXTERNAL"];
+	FDExpect(![recorder.sent containsObject:@"PASS secret"]); // SASL is used instead of PASS
+	FDExpect([recorder.sent containsObject:@"CAP REQ sasl"]);
+	[session handleLine:@":srv CAP me ACK :sasl"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"AUTHENTICATE PLAIN");
+	[session handleLine:@"AUTHENTICATE +"];
+	NSData *plain = [@"account\0account\0secret" dataUsingEncoding:NSUTF8StringEncoding];
+	FDExpectEqualObjects(recorder.sent.lastObject, [@"AUTHENTICATE " stringByAppendingString:[plain base64EncodedStringWithOptions:0]]);
+	FDExpect(![recorder.sent containsObject:@"CAP END"]);
+	[session handleLine:@":srv 900 me me!me@h account :You are now logged in"];
+	[session handleLine:@":srv 903 me :SASL authentication successful"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"CAP END");
+	FDExpectEqualObjects(session.ownAccount, @"account");
+}
+
+FD_TEST(failedSASLDisconnectsWithAuthenticationError)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *c) { c.password = @"wrong"; });
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":srv CAP * LS :sasl"];
+	[session handleLine:@":srv CAP me ACK :sasl"];
+	[session handleLine:@"AUTHENTICATE +"];
+	[session handleLine:@":srv 904 me :SASL authentication failed"];
+	FDExpect(recorder.disconnected);
+	FDExpectEqual(recorder.disconnectError.code, FDIRCSessionErrorAuthenticationFailed);
+}
+
+FD_TEST(requiredSASLNeverFallsBackToPass)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *c) {
+		c.password = @"secret";
+		c.authenticationMode = FDIRCAuthenticationSASLPlain;
+	});
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":srv CAP * LS :multi-prefix"];
+	FDExpect(recorder.disconnected);
+	FDExpectEqual(recorder.disconnectError.code, FDIRCSessionErrorSASLUnavailable);
+	for (NSString *line in recorder.sent) FDExpect([line rangeOfString:@"secret"].location == NSNotFound);
+}
+
+FD_TEST(automaticModeSendsPassWhenNoSASL)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *c) { c.password = @"bouncer"; });
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":srv CAP * LS :server-time"];
+	NSUInteger pass = [recorder.sent indexOfObject:@"PASS bouncer"];
+	NSUInteger nick = [recorder.sent indexOfObject:@"NICK me"];
+	FDExpect(pass != NSNotFound && nick != NSNotFound && pass < nick);
+}
+
+FD_TEST(nickCollisionDuringRegistrationTriesAnotherNick)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, nil);
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":srv CAP * LS :"];
+	[session handleLine:@":srv 433 * me :Nickname is already in use"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"NICK me_");
+	[session handleLine:@":srv 433 * me_ :Nickname is already in use"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"NICK me__");
+}
+
+FD_TEST(tracksMembersModesNicksAndQuits)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"multi-prefix userhost-in-names");
+	[session handleLine:@":me!me@h JOIN #Fadim"];
+	[session handleLine:@":srv 353 me = #Fadim :@+alice!a@ha bob!b@hb me!me@h"];
+	[session handleLine:@":srv 366 me #Fadim :End of NAMES"];
+	FDIRCChannel *channel = [session channelNamed:@"#fadim"];
+	FDExpect(channel.joined);
+	FDExpectEqual(channel.members.count, 3);
+	FDExpectEqualObjects(channel.members[@"alice"].modes, @"ov");
+	FDExpectEqualObjects(channel.members[@"alice"].host, @"ha");
+
+	[session handleLine:@":alice!a@ha MODE #Fadim +h-v bob alice"];
+	FDExpectEqualObjects(channel.members[@"bob"].modes, @"h");
+	FDExpectEqualObjects(channel.members[@"alice"].modes, @"o");
+
+	[session handleLine:@":bob!b@hb NICK Robert"];
+	FDExpect(channel.members[@"bob"] == nil);
+	FDExpectEqualObjects(channel.members[@"robert"].nick, @"Robert");
+	FDExpectEqualObjects([recorder lastEventOfType:FDIRCEventNick].channels, @[@"#Fadim"]);
+
+	[session handleLine:@":Robert!b@hb QUIT :gone"];
+	FDIRCEvent *quit = [recorder lastEventOfType:FDIRCEventQuit];
+	FDExpectEqualObjects(quit.channels, @[@"#Fadim"]);
+	FDExpectEqualObjects(quit.text, @"gone");
+	FDExpectEqual(channel.members.count, 2);
+}
+
+FD_TEST(caseMappingFoldsBrackets)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	FDExpect([session name:@"Nick[]\\~" isEqualToName:@"nick{}|^"]);
+}
+
+FD_TEST(deliversChannelPrivateAndActionMessages)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session handleLine:@":alice!a@h PRIVMSG #fadim :hello"];
+	[session handleLine:@":alice!a@h PRIVMSG me :psst"];
+	[session handleLine:@":alice!a@h PRIVMSG #fadim :\001ACTION waves\001"];
+	[session handleLine:@":alice!a@h PRIVMSG @#fadim :ops only"];
+	FDExpectEqual(recorder.messages.count, 4);
+	FDExpectEqualObjects(recorder.messages[0].conversation, @"#fadim");
+	FDExpect(recorder.messages[0].isChannel);
+	FDExpectEqualObjects(recorder.messages[1].conversation, @"alice");
+	FDExpect(!recorder.messages[1].isChannel);
+	FDExpect(recorder.messages[2].isAction);
+	FDExpectEqualObjects(recorder.messages[2].text, @"waves");
+	FDExpectEqualObjects(recorder.messages[3].conversation, @"#fadim");
+	FDExpectEqualObjects(recorder.messages[3].statusPrefix, @"@");
+}
+
+FD_TEST(serverNoticesAreNotConversations)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, nil);
+	[session handleLine:@":irc.example.net NOTICE * :*** Looking up your hostname"];
+	FDExpectEqual(recorder.messages.count, 0);
+	FDExpectEqualObjects([recorder lastEventOfType:FDIRCEventNotice].text, @"*** Looking up your hostname");
+}
+
+FD_TEST(ctcpRepliesFollowPrivacySettings)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session handleLine:@":alice!a@h PRIVMSG me :\001VERSION\001"];
+	[session handleLine:@":alice!a@h PRIVMSG me :\001TIME\001"];
+	FDExpectEqual(recorder.sent.count, 0);
+	[session handleLine:@":alice!a@h PRIVMSG me :\001PING 12345\001"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"NOTICE alice :\001PING 12345\001");
+	FDExpectEqual(recorder.messages.count, 0);
+}
+
+FD_TEST(ctcpRepliesAreRateLimited)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	for (int i = 0; i < 10; i++) [session handleLine:@":alice!a@h PRIVMSG me :\001PING 1\001"];
+	FDExpectEqual(recorder.sent.count, 3);
+}
+
+FD_TEST(dccOffersAreRefused)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session handleLine:@":mallory!m@h PRIVMSG me :\001DCC SEND file.exe 3232235777 5000 1024\001"];
+	FDExpect([recorder lastEventOfType:FDIRCEventDCCRefused] != nil);
+	FDExpectEqual(recorder.sent.count, 0);
+	FDExpectEqual(recorder.messages.count, 0);
+}
+
+FD_TEST(echoOfOwnMessageIsDroppedButOtherClientsShow)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"echo-message");
+	[session sendMessage:@"from here" to:@"#fadim" action:NO notice:NO];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"PRIVMSG #fadim :from here");
+	[session handleLine:@"@msgid=1 :me!me@h PRIVMSG #fadim :from here"];
+	FDExpectEqual(recorder.messages.count, 0);
+	[session handleLine:@"@msgid=2 :me!me@h PRIVMSG #fadim :from my phone"];
+	FDExpectEqual(recorder.messages.count, 1);
+	FDExpect(recorder.messages[0].isOwn);
+	[session handleLine:@"@msgid=3 :me!me@h PRIVMSG alice :private from my phone"];
+	FDExpectEqualObjects(recorder.messages[1].conversation, @"alice");
+}
+
+FD_TEST(historyBatchIsMarkedAndDeduplicated)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"batch server-time message-tags chathistory");
+	recorder.lastSeen[@"#fadim"] = [FDIRCMessage dateFromServerTime:@"2024-01-01T00:00:05.000Z"];
+	[session handleLine:@":srv BATCH +h1 chathistory #fadim"];
+	[session handleLine:@"@batch=h1;time=2024-01-01T00:00:01.000Z;msgid=a :alice!a@h PRIVMSG #fadim :already seen"];
+	[session handleLine:@"@batch=h1;time=2024-01-01T00:00:09.000Z;msgid=b :alice!a@h PRIVMSG #fadim :missed"];
+	[session handleLine:@"@batch=h1;time=2024-01-01T00:00:09.000Z;msgid=b :alice!a@h PRIVMSG #fadim :missed"];
+	[session handleLine:@":srv BATCH -h1"];
+	FDExpectEqual(recorder.messages.count, 1);
+	FDExpectEqualObjects(recorder.messages[0].text, @"missed");
+	FDExpect(recorder.messages[0].isHistory);
+	FDExpectEqualObjects(recorder.messages[0].date, [FDIRCMessage dateFromServerTime:@"2024-01-01T00:00:09.000Z"]);
+
+	[session handleLine:@"@msgid=c :alice!a@h PRIVMSG #fadim :live"];
+	FDExpect(!recorder.messages[1].isHistory);
+}
+
+FD_TEST(bouncerReplayWithoutBatchIsHistory)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"server-time");
+	NSString *old = [FDIRCMessage serverTimeFromDate:[NSDate dateWithTimeIntervalSinceNow:-3600]];
+	[session handleLine:[NSString stringWithFormat:@"@time=%@ :alice!a@h PRIVMSG #fadim :from the buffer", old]];
+	FDExpect(recorder.messages.lastObject.isHistory);
+}
+
+FD_TEST(requestsHistoryAfterJoining)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"batch server-time chathistory");
+	[session handleLine:@":me!me@h JOIN #fadim"];
+	[session handleLine:@":srv 366 me #fadim :End of NAMES"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"CHATHISTORY LATEST #fadim * 50");
+}
+
+FD_TEST(zncPlaybackIsUsedOnlyWithoutChathistory)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisterSession(recorder, @"znc.in/playback");
+	FDExpect([recorder.sent.lastObject hasPrefix:@"PRIVMSG *playback :PLAY * "]);
+	[session handleLine:@":me!me@h PRIVMSG *playback :PLAY * 0.000"];
+	FDExpectEqual(recorder.messages.count, 0);
+
+	FDRecorder *other = [[FDRecorder alloc] init];
+	RegisterSession(other, @"znc.in/playback batch server-time chathistory");
+	for (NSString *line in other.sent) FDExpect(![line hasPrefix:@"PRIVMSG *playback"]);
+}
+
+FD_TEST(multilineBatchBecomesOneMessage)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"batch draft/multiline message-tags");
+	[session handleLine:@"@msgid=m1 :alice!a@h BATCH +ml draft/multiline #fadim"];
+	[session handleLine:@"@batch=ml :alice!a@h PRIVMSG #fadim :line one"];
+	[session handleLine:@"@batch=ml :alice!a@h PRIVMSG #fadim :line two"];
+	[session handleLine:@"@batch=ml;draft/multiline-concat :alice!a@h PRIVMSG #fadim : continued"];
+	[session handleLine:@":alice!a@h BATCH -ml"];
+	FDExpectEqual(recorder.messages.count, 1);
+	FDExpectEqualObjects(recorder.messages[0].text, @"line one\nline two continued");
+}
+
+FD_TEST(longMessagesSplitOnCharacterBoundaries)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	NSMutableString *text = [NSMutableString string];
+	for (int i = 0; i < 200; i++) [text appendString:@"مرحبا "];
+	NSArray<NSString *> *pieces = [session splitText:text forCommand:@"PRIVMSG" target:@"#fadim"];
+	FDExpect(pieces.count > 1);
+	NSMutableString *joined = [NSMutableString string];
+	for (NSString *piece in pieces) {
+		FDExpect([piece lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 512 - 100);
+		FDExpect([piece dataUsingEncoding:NSUTF8StringEncoding] != nil);
+		if (joined.length) [joined appendString:@" "];
+		[joined appendString:piece];
+	}
+	FDExpectEqualObjects(joined, text);
+}
+
+FD_TEST(sendingMultipleLinesUsesSeparateMessagesWithoutMultiline)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session sendMessage:@"one\ntwo" to:@"#fadim" action:NO notice:NO];
+	FDExpectEqualObjects(recorder.sent, (@[@"PRIVMSG #fadim one", @"PRIVMSG #fadim two"]));
+}
+
+FD_TEST(sendingMultipleLinesUsesBatchWithMultiline)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"batch message-tags draft/multiline");
+	[session sendMessage:@"one\ntwo" to:@"#fadim" action:NO notice:NO];
+	FDExpectEqual(recorder.sent.count, 4);
+	FDExpect([recorder.sent[0] hasPrefix:@"BATCH +"]);
+	FDExpect([recorder.sent[1] hasPrefix:@"@batch="]);
+	FDExpect([recorder.sent[3] hasPrefix:@"BATCH -"]);
+}
+
+FD_TEST(joinFailureIsReportedForTheChannel)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session handleLine:@":srv 475 me #secret :Cannot join channel (+k)"];
+	FDIRCEvent *event = [recorder lastEventOfType:FDIRCEventError];
+	FDExpectEqualObjects(event.channel, @"#secret");
+	FDExpect(event.flag);
+}
+
+FD_TEST(whoisRepliesAreCollected)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session handleLine:@":srv 311 me alice a host.example * :Alice A"];
+	[session handleLine:@":srv 319 me alice :@#fadim #other"];
+	[session handleLine:@":srv 330 me alice alice_acct :is logged in as"];
+	[session handleLine:@":srv 671 me alice :is using a secure connection"];
+	[session handleLine:@":srv 318 me alice :End of WHOIS"];
+	FDIRCEvent *event = [recorder lastEventOfType:FDIRCEventWhois];
+	FDExpectEqualObjects(event.info[@"realname"], @"Alice A");
+	FDExpectEqualObjects(event.info[@"account"], @"alice_acct");
+	FDExpectEqualObjects(event.info[@"channels"], @"@#fadim #other");
+	FDExpectEqualObjects(event.info[@"secure"], @YES);
+}
+
+FD_TEST(pingIsAnsweredImmediately)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session handleLine:@"PING :token123"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"PONG token123");
+}
+
+FD_TEST(passwordsNeverReachTheLog)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *c) {
+		c.password = @"hunter2";
+		c.authenticationMode = FDIRCAuthenticationServerPassword;
+	});
+	[session connectionDidOpen:session.connection];
+	[session sendLine:@"PRIVMSG NickServ :IDENTIFY hunter2"];
+	FDExpect([recorder.sent containsObject:@"PASS hunter2"]);
+	FDExpect(recorder.logged.count > 0);
+	for (NSString *line in recorder.logged) FDExpect([line rangeOfString:@"hunter2"].location == NSNotFound);
+}
+
+FD_TEST(readMarkerAndTypingEvents)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"draft/read-marker message-tags");
+	[session handleLine:@":srv MARKREAD #fadim timestamp=2024-01-01T00:00:00.000Z"];
+	FDExpectEqualObjects([recorder lastEventOfType:FDIRCEventReadMarker].channel, @"#fadim");
+	[session handleLine:@"@+typing=active :alice!a@h TAGMSG me"];
+	FDIRCEvent *typing = [recorder lastEventOfType:FDIRCEventTyping];
+	FDExpectEqualObjects(typing.channel, @"alice");
+	FDExpectEqualObjects(typing.text, @"active");
+	[session markRead:@"#fadim" date:[NSDate dateWithTimeIntervalSince1970:0]];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"MARKREAD #fadim timestamp=1970-01-01T00:00:00.000Z");
+}
