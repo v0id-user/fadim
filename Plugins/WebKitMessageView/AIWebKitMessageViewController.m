@@ -706,6 +706,13 @@ static NSArray *draggedTypes = nil;
 		replaceLastContent = YES;
 	}
 
+	/* Each consecutive message nests inside the one before it, and WebKit stops drawing elements nested
+	 * about 500 deep: a long run from one sender (a bot, a paste, a replay) would go blank. Start a new
+	 * group, with the sender shown again, every MAX_CONSECUTIVE_MESSAGES messages.
+	 */
+	if (similar && ++consecutiveContentCount >= MAX_CONSECUTIVE_MESSAGES) similar = NO;
+	if (!similar) consecutiveContentCount = 0;
+
 	if ([content.type isEqualToString:CONTENT_TOPIC_TYPE]) {
 		DOMHTMLElement *topicElement = (DOMHTMLElement *)[[webView mainFrameDocument] getElementById:@"topic"];
 		

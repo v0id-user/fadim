@@ -34,6 +34,7 @@
 
 	//Content processing
 	AIContentObject				*previousContent;
+	NSUInteger					consecutiveContentCount;
 	NSMutableArray				*contentQueue;
 	NSMutableArray				*storedContentObjects;
 	BOOL						webViewIsReady;

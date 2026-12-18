@@ -97,6 +97,7 @@ typedef enum {
 #define KEY_WEBKIT_USE_REGULAR_PREFERENCES		@"Use Regular Chat Preferences"
 
 #define NEW_CONTENT_RETRY_DELAY					0.01 
+#define MAX_CONSECUTIVE_MESSAGES				100
 
 @class ESWebKitMessageViewPreferences, AIChat, AIWebkitMessageViewStyle;
 
