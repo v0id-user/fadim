@@ -38,7 +38,6 @@
 #import "ESFileTransferController.h"
 #import "LNAboutBoxController.h"
 #import "AIXtrasManager.h"
-#import "AdiumSetupWizard.h"
 #import "ESTextAndButtonsWindowController.h"
 #import "AIAppearancePreferences.h"
 #import <Adium/AIPathUtilities.h>
@@ -46,31 +45,23 @@
 #import <AIUtilities/AISharedWriterQueue.h>
 #import <Adium/AIListContact.h>
 #import <Adium/AIService.h>
-#import "AIAddressBookController.h"
 #import <Adium/AIContactHidingController.h>
-#import <Sparkle/Sparkle.h>
-#import "ESAddressBookIntegrationAdvancedPreferences.h"
 #import <Adium/AdiumAuthorization.h>
 #import <sys/sysctl.h>
 #import "ESDebugController.h"
 
-#define ADIUM_TRAC_PAGE						@"http://trac.adium.im/"
-#define ADIUM_CONTRIBUTE_PAGE				@"http://trac.adium.im/wiki/Development"
-#define ADIUM_DONATE_PAGE					@"http://adium.im/donate"
-#define ADIUM_REPORT_BUG_PAGE				@"http://trac.adium.im/wiki/ReportingBugs"
-#define ADIUM_FORUM_PAGE					AILocalizedString(@"http://forum.adium.im/","Adium forums page. Localized only if a translated version exists.")
-#define ADIUM_FEEDBACK_PAGE					@"mailto:feedback@adium.im"
-
-#if defined(BETA_RELEASE)
-#define ADIUM_VERSION_HISTORY_PAGE			@"http://beta.adium.im"
-#else
-#define ADIUM_VERSION_HISTORY_PAGE			@"http://trac.adium.im/wiki/AdiumVersionHistory"
-#endif
+// Fadim has no website of its own; every link goes to the repository.
+#define FADIM_REPOSITORY_PAGE				@"https://github.com/v0id-user/fadim"
+#define ADIUM_CONTRIBUTE_PAGE				FADIM_REPOSITORY_PAGE @"/blob/master/CONTRIBUTING.md"
+#define ADIUM_DONATE_PAGE					FADIM_REPOSITORY_PAGE
+#define ADIUM_REPORT_BUG_PAGE				FADIM_REPOSITORY_PAGE @"/issues"
+#define ADIUM_FORUM_PAGE					FADIM_REPOSITORY_PAGE @"/discussions"
+#define ADIUM_FEEDBACK_PAGE					FADIM_REPOSITORY_PAGE @"/issues"
+#define ADIUM_VERSION_HISTORY_PAGE			FADIM_REPOSITORY_PAGE @"/blob/master/CHANGES.md"
 
 //Portable Adium prefs key
 #define PORTABLE_ADIUM_KEY					@"Preference Folder Location"
 
-#define ALWAYS_RUN_SETUP_WIZARD FALSE
 
 #define AIEarliestLaunchedAdiumVersionKey @"AIEarliestLaunchedAdiumVersion"
 
@@ -214,9 +205,6 @@ static NSString	*prefsCategory;
 	[menuController controllerDidLoad];			//Loaded by nib
 	[accountController controllerDidLoad];		//** Before contactController so accounts and services are available for contact creation
 	
-	[AIAddressBookController startAddressBookIntegration];//** Before contactController so AB contacts are available
-	[ESAddressBookIntegrationAdvancedPreferences preferencePane];
-	
 	[contactController controllerDidLoad];		//** Before interfaceController so the contact list is available to the interface
 	[interfaceController controllerDidLoad];	//Loaded by nib
 	[pool release];
@@ -239,9 +227,9 @@ static NSString	*prefsCategory;
 	//Open the preferences if we were unable to because application:openFile: was called before we got here
 	[self openAppropriatePreferencesIfNeeded];
 
-	//If no accounts are setup, run the setup wizard
-	if (accountController.accounts.count == 0 || ALWAYS_RUN_SETUP_WIZARD) {
-		[AdiumSetupWizard runWizard];
+	//With no IRC account yet, open the Accounts pane so one can be added
+	if (accountController.accounts.count == 0) {
+		[preferenceController openPreferencesToCategoryWithIdentifier:@"Accounts"];
 	}
 
 	//Process any delayed URL events 
@@ -266,11 +254,6 @@ static NSString	*prefsCategory;
 															name:@"NSSystemTimeZoneDidChangeDistributedNotification"
 														  object:nil];
 	
-	//Broadcast our presence
-	connection = [[NSConnection alloc] init];
-	[connection setRootObject:self];
-	[connection registerName:@"com.adiumX.adiumX"];
-
 	[[AIContactObserverManager sharedManager] delayListObjectNotifications];
 	[[NSNotificationCenter defaultCenter] postNotificationName:AIApplicationDidFinishLoadingNotification object:nil];
 	[[NSDistributedNotificationCenter defaultCenter]  postNotificationName:AIApplicationDidFinishLoadingNotification object:nil];
@@ -349,7 +332,6 @@ static NSString	*prefsCategory;
 	//Take no action if we didn't complete the application load
 	if (!completedApplicationLoad) return;
 	
-	[connection release]; connection = nil;
 
 	isQuitting = YES;
 
@@ -369,7 +351,6 @@ static NSString	*prefsCategory;
 	[interfaceController controllerWillClose];
 	[contentController controllerWillClose];
 	[contactController controllerWillClose];
-	[AIAddressBookController stopAddressBookIntegration];
 	[accountController controllerWillClose];
 	[emoticonController controllerWillClose];
 	[soundController controllerWillClose];
@@ -789,7 +770,7 @@ static NSString	*prefsCategory;
 	if (!_preferencesFolderPath) {
 		_preferencesFolderPath = [[[[[NSBundle mainBundle] infoDictionary] objectForKey:PORTABLE_ADIUM_KEY] stringByExpandingTildeInPath] retain];
 		if (!_preferencesFolderPath)
-			_preferencesFolderPath = [[[[NSHomeDirectory() stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Application Support"] stringByAppendingPathComponent:@"Adium 2.0"] retain];
+			_preferencesFolderPath = [[[[NSHomeDirectory() stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Application Support"] stringByAppendingPathComponent:@"Fadim"] retain];
 	}
 	
 	return _preferencesFolderPath;
@@ -870,7 +851,7 @@ static NSString	*prefsCategory;
 	NSFileManager	*defaultManager = [NSFileManager defaultManager];
 	BOOL			isDir;
 			
-	NSString *adiumFolderName = [@"Application Support" stringByAppendingPathComponent:@"Adium 2.0"];
+	NSString *adiumFolderName = [@"Application Support" stringByAppendingPathComponent:@"Fadim"];
 	if (name)
 		adiumFolderName = [adiumFolderName stringByAppendingPathComponent:name];
 
@@ -1054,128 +1035,6 @@ static NSString	*prefsCategory;
 	}
 	
 	return handleKey;
-}
-
-#pragma mark Sparkle Delegate Methods
-
-#define NIGHTLY_UPDATE_DICT [NSDictionary dictionaryWithObjectsAndKeys:@"type", @"key", @"nightly", @"value", nil]
-#define BETA_UPDATE_DICT [NSDictionary dictionaryWithObjectsAndKeys:@"type", @"key", @"beta", @"value", nil]
-#define RELEASE_UPDATE_DICT [NSDictionary dictionaryWithObjectsAndKeys:@"type", @"key", @"release", @"value", nil]
-
-//Nightlies should update to other nightlies
-#if defined(NIGHTLY_RELEASE)
-#define UPDATE_TYPE_DICT NIGHTLY_UPDATE_DICT
-//For a beta release, always use the beta appcast
-#elif defined(BETA_RELEASE)
-#define UPDATE_TYPE_DICT BETA_UPDATE_DICT
-//For a release, use the beta appcast if AIAlwaysUpdateToBetas is enabled; otherwise, use the release appcast
-#else
-#define UPDATE_TYPE_DICT ([[NSUserDefaults standardUserDefaults] boolForKey:@"AIAlwaysUpdateToBetas"] ? BETA_UPDATE_DICT : RELEASE_UPDATE_DICT)
-#endif
-
-//The first generation ended with 1.0.5 and 1.1. Our Sparkle Plus up to that point had a bug that left it unable to properly handle the sparkle:minimumSystemVersion element.
-//The second generation began with 1.0.6 and 1.1.1, with a Sparkle Plus that can handle that element.
-#define UPDATE_GENERATION_DICT [NSDictionary dictionaryWithObjectsAndKeys:@"generation", @"key", @"2", @"value", nil]
-
-/* This method gives the delegate the opportunity to customize the information that will
- * be included with update checks.  Add or remove items from the dictionary as desired.
- * Each entry in profileInfo is an NSDictionary with the following keys:
- *		key: 		The key to be used  when reporting data to the server
- *		value:		Value to be used when reporting data to the server
- */
-- (NSArray *)feedParametersForUpdater:(SUUpdater *)updater sendingSystemProfile:(BOOL)sendProfileInfo
-{
-	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-
-	//Sparkle 1.5 has a different defaults key, do a one time migration of the value
-	if ([defaults boolForKey:@"SUIncludeProfile"]) {
-		[defaults setBool:YES forKey:@"SUSendProfileInfo"];
-		sendProfileInfo = YES;
-		[defaults setBool:NO forKey:@"SUIncludeProfile"]; //make sure this only runs once
-	}
-
-	//If we're not sending profile information, or if it hasn't been long enough since the last profile submission, return just the type of update we're looking for and the generation number.
-	NSMutableArray *profileInfo = [NSMutableArray array];
-
-	[profileInfo addObject:UPDATE_GENERATION_DICT];
-	[profileInfo addObject:UPDATE_TYPE_DICT];
-#ifdef NIGHTLY_RELEASE
-	NSString *buildId = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"AIBuildIdentifier"];
-    NSString *nightlyRepo = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"AINightlyRepo"];
-    NSString *nightlyBranch = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"AINightlyBranch"];
-	[profileInfo addObject:[NSDictionary dictionaryWithObjectsAndKeys:@"revision", @"key", @"Revision", @"visibleKey", buildId, @"value", buildId, @"visibleValue", nil]];
-    [profileInfo addObject:[NSDictionary dictionaryWithObjectsAndKeys:@"repo", @"key", nightlyRepo, @"value", nil]];
-    [profileInfo addObject:[NSDictionary dictionaryWithObjectsAndKeys:@"branch", @"key", nightlyBranch, @"value", nil]];
-#endif
-
-	if (sendProfileInfo) {		
-		NSString *value = ([defaults boolForKey:@"AIHasSentSparkleProfileInfo"]) ? @"no" : @"yes";
-
-		NSDictionary *entry = [NSDictionary dictionaryWithObjectsAndKeys:
-			@"FirstSubmission", @"key", 
-			value, @"value",
-			nil];
-
-		[profileInfo addObject:entry];
-
-		[defaults setBool:YES forKey:@"AIHasSentSparkleProfileInfo"];
-
-		/*************** Include info about what IM services are used ************/
-		NSMutableString *accountInfo = [NSMutableString string];
-		NSCountedSet *condensedAccountInfo = [NSCountedSet set];
-		for (AIAccount *account in adium.accountController.accounts) {
-			NSString *serviceID = account.service.serviceID;
-			[accountInfo appendFormat:@"%@, ", serviceID];
-			if([serviceID isEqualToString:@"Yahoo! Japan"]) 
-				serviceID = @"YJ";
-			[condensedAccountInfo addObject:[NSString stringWithFormat:@"%@", [serviceID substringToIndex:2]]]; 
-		}
-
-		NSMutableString *accountInfoString = [NSMutableString string];
-		for (value in [[condensedAccountInfo allObjects] sortedArrayUsingSelector:@selector(compare:)])
-			[accountInfoString appendFormat:@"%@%lu", value, [condensedAccountInfo countForObject:value]];
-
-		entry = [NSDictionary dictionaryWithObjectsAndKeys:
-			@"IMServices", @"key", 
-			accountInfoString, @"value",
-			nil];
-		[profileInfo addObject:entry];
-		
-		/** Temporary: get a combined type/bitness value **/
-		// CPU type (decoder info for values found here is in mach/machine.h)
-		int sysctlvalue = 0;
-		unsigned long length = sizeof(sysctlvalue);
-		int error = sysctlbyname("hw.cputype", &sysctlvalue, &length, NULL, 0);
-		int cpuType = -1;
-		if (error == 0) {
-			cpuType = sysctlvalue;
-		}
-		BOOL is64bit = NO;
-		error = sysctlbyname("hw.cpu64bit_capable", &sysctlvalue, &length, NULL, 0);
-		if(error != 0) {
-			error = sysctlbyname("hw.optional.x86_64", &sysctlvalue, &length, NULL, 0); //x86 specific
-		}
-
-		if (error == 0) {
-			is64bit = sysctlvalue == 1;
-			NSString *visibleCPUType;
-			switch(cpuType) {
-				case 7:		visibleCPUType=@"Intel";	break;
-				default:	visibleCPUType=@"Unknown";	break;
-			}
-			visibleCPUType = [visibleCPUType stringByAppendingFormat:@"%@", is64bit ? @"64" : @"32"];
-			[profileInfo addObject:[NSDictionary dictionaryWithObjects:[NSArray arrayWithObjects:@"detailedcputype",@"Detailed CPU Type", visibleCPUType, visibleCPUType,nil] forKeys:[NSArray arrayWithObjects:@"key", @"displayKey", @"value", @"displayValue", nil]]];
-		}
-		
-	}
-
-
-	return profileInfo;
-}
-
-- (id <SUVersionComparison>)versionComparatorForUpdater:(SUUpdater *)updater
-{
-    return self;
 }
 
 #pragma mark Version Comparison (Copied from SUStandardVersionComparator)

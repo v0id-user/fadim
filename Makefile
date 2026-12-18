@@ -1,53 +1,74 @@
-PREFIX?=
-BUILD_DIR?=$(shell defaults read com.apple.Xcode PBXProductDirectory 2> /dev/null)
-
-ifeq ($(strip $(BUILD_DIR)),)
-	BUILD_DIR=build
-endif
-
-DEFAULT_BUILDCONFIGURATION=Release-Debug
-
-BUILDCONFIGURATION?=$(DEFAULT_BUILDCONFIGURATION)
-
-# Choose xcodebuild 
-# currently used for build machines
-# XCODEBUILD ?= $(shell if test -d /Xcode4; then echo "/Xcode4/usr/bin/xcodebuild"; else echo "xcodebuild"; fi)
-XCODEBUILD ?= xcodebuild
+# Fadim build.
 #
+# Builds Fadim.app with nothing but clang and the macOS SDK, so the Xcode
+# Command Line Tools are enough; a full Xcode works the same way.
+#
+#   make               debug build of build/Debug/Fadim.app (native architecture)
+#   make release       optimized universal (arm64 + x86_64) build in build/Release
+#   make run           build and launch the debug app
+#   make test          unit and integration tests (see Tests/README.md)
+#   make clean         remove build/
+#
+# Variables: CONFIG=Debug|Release, ARCHS="arm64 x86_64", SIGN_IDENTITY=-
 
-CP=ditto --rsrc
-RM=rm
+CONFIG        ?= Debug
+SDK           := $(shell xcrun --sdk macosx --show-sdk-path)
+CC            := $(shell xcrun --sdk macosx -f clang)
+NATIVE_ARCH   := $(shell uname -m)
+ifeq ($(CONFIG),Release)
+ARCHS         ?= arm64 x86_64
+OPT           := -Os -DNDEBUG
+else
+ARCHS         ?= $(NATIVE_ARCH)
+OPT           := -O0 -DDEBUG_BUILD -DDEBUG
+endif
+DEPLOYMENT_TARGET := 14.0
+SIGN_IDENTITY ?= -
 
-.PHONY: all adium clean localizable-strings latest test astest install
+FADIM_VERSION := 1.0
 
-adium:
-	$(XCODEBUILD) -version
-	$(XCODEBUILD) -project Adium.xcodeproj -configuration $(BUILDCONFIGURATION) CFLAGS="$(ADIUM_CFLAGS)" $(ADIUM_NIGHTLY_FLAGS) build
+BUILD   := build/$(CONFIG)
+OBJ     := $(BUILD)/obj
+INC     := $(BUILD)/include
+APP     := $(BUILD)/Fadim.app
+CONTENTS:= $(APP)/Contents
+FWDIR   := $(CONTENTS)/Frameworks
+RES     := $(CONTENTS)/Resources
 
-test:
-	$(XCODEBUILD) -version
-	$(XCODEBUILD) -project Adium.xcodeproj -configuration $(BUILDCONFIGURATION) CFLAGS="$(ADIUM_CFLAGS)" $(ADIUM_NIGHTLY_FLAGS) -target "Unit tests" build
-astest:
-	osascript unittest\ runner.applescript | tr '\r' '\n'
+ARCHFLAGS := $(foreach a,$(ARCHS),-arch $(a))
+BASEFLAGS := $(ARCHFLAGS) -isysroot $(SDK) -mmacosx-version-min=$(DEPLOYMENT_TARGET) \
+	-g $(OPT) -fobjc-exceptions -fvisibility=default -fno-common \
+	-Wall -Wno-deprecated-declarations -Wno-unused-variable -Wno-unused-function \
+	-Wno-unused-but-set-variable -Wno-objc-property-no-attribute -Wno-shorten-64-to-32 \
+	-Wno-incompatible-pointer-types-discards-qualifiers -Wno-format-security \
+	-Wno-deprecated-objc-isa-usage -Wno-objc-designated-initializers \
+	-Werror=implicit-function-declaration -Werror=return-type \
+	-Werror=objc-method-access -Werror=incompatible-pointer-types \
+	-I$(INC) -F$(FWDIR) -MMD -MP
+# Adium's code manages memory by hand; files written for Fadim use ARC
+# (listed in ARC_SOURCES) and get -fobjc-arc instead.
+MRCFLAGS := -fno-objc-arc
+ARCFLAGS := -fobjc-arc -fobjc-arc-exceptions
 
-install:
-	mkdir -p ~/Applications
-	cp -R build/$(BUILDCONFIGURATION)/Adium.app ~/Applications/
+LDFLAGS := $(ARCHFLAGS) -isysroot $(SDK) -mmacosx-version-min=$(DEPLOYMENT_TARGET) \
+	-F$(FWDIR) -Wl,-headerpad_max_install_names -Wl,-dead_strip_dylibs
+
+.PHONY: all debug release run test clean headers app frameworks resources sign
+
+all: app
+
+release:
+	$(MAKE) CONFIG=Release app
+
+include build-support/frameworks.mk
+include build-support/app.mk
+include build-support/tests.mk
+
+run: app
+	@pkill -x Fadim 2>/dev/null || true
+	open $(APP)
 
 clean:
-	$(XCODEBUILD) -version
-	$(XCODEBUILD) -project Adium.xcodeproj -configuration $(BUILDCONFIGURATION) $(ADIUM_NIGHTLY_FLAGS) clean
+	rm -rf build
 
-localizable-strings:
-	mkdir tmp || true
-	mv "Plugins/Purple Service" tmp
-	genstrings -o Resources/en.lproj -s AILocalizedString Source/*.m Source/*.h Plugins/*/*.h Plugins/*/*.m Plugins/*/*/*.h Plugins/*/*/*.m
-	genstrings -o tmp/Purple\ Service/Resources/en.lproj -s AILocalizedString tmp/Purple\ Service/*.h tmp/Purple\ Service/*.m
-	genstrings -o Frameworks/AIUtilities\ Framework/Resources/en.lproj -s AILocalizedString Frameworks/AIUtilities\ Framework/Source/*.h Frameworks/AIUtilities\ Framework/Source/*.m
-	genstrings -o Frameworks/Adium\ Framework/Resources/en.lproj -s AILocalizedString Frameworks/Adium\ Framework/Source/*.m Frameworks/Adium\ Framework/Source/*.h
-	mv "tmp/Purple Service" Plugins
-	rmdir tmp || true
-
-latest:
-	hg pull -u
-	make adium
+-include $(shell find $(OBJ) -name '*.d' 2>/dev/null)

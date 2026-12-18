@@ -16,9 +16,9 @@
 
 #import <Adium/AIPreferencePane.h>
 
-@class SRRecorderControl;
+#import "AIHotKeyRecorderField.h"
 
-@interface ESGeneralPreferences : AIPreferencePane {
+@interface ESGeneralPreferences : AIPreferencePane <AIHotKeyRecorderFieldDelegate> {
     IBOutlet	NSButton		*checkBox_messagesInTabs;
     IBOutlet	NSButton		*checkBox_arrangeByGroup;
 	IBOutlet	NSButton		*checkBox_updatesAutomatic;
@@ -37,11 +37,11 @@
 	IBOutlet	NSTextField		*label_shortcutRecorder;
 
     IBOutlet    NSView          *placeholder_shortcutRecorder;
-    SRRecorderControl           *shortcutRecorder;		
+    AIHotKeyRecorderField       *shortcutRecorder;		
 }
 
 - (IBAction)configureLogCertainAccounts:(id)sender;
 
-@property (nonatomic, retain) SRRecorderControl *shortcutRecorder;
+@property (nonatomic, retain) AIHotKeyRecorderField *shortcutRecorder;
 
 @end

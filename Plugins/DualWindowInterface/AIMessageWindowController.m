@@ -192,12 +192,12 @@
     [theWindow setExcludedFromWindowsMenu:YES];
 	[theWindow useOptimizedDrawing:YES];
 
-	[self _configureToolbar];
-
-    //Remove any tabs from our tab view, it needs to start out empty
+    //Remove the nib's placeholder tabs before anything asks the tab bar to lay out: only chat tabs belong here
     while ([tabView_messages numberOfTabViewItems] > 0) {
         [tabView_messages removeTabViewItem:[tabView_messages tabViewItemAtIndex:0]];
     }
+
+	[self _configureToolbar];
 	
 	//Setup the tab bar
 	tabView_tabStyle = [[[MMAdiumTabStyle alloc] init] autorelease];
@@ -564,16 +564,24 @@
 - (void)updateOverflowMenuUnviewedContentIcon
 {
 	BOOL someUnviewedContent = NO;
-	
-	NSInteger count = [tabView_tabBar numberOfTabViewItems];
-	for (NSInteger i = [tabView_tabBar numberOfVisibleTabViewItems]; i < count; i++) {
-		if ([[[[tabView_tabBar visibleTabViewItems] objectAtIndex:i] chat] unviewedContentCount] > 0) {
-			someUnviewedContent = YES;
-			break;
+
+	// Tabs the bar has no room for sit in the overflow menu; with the bar hidden nothing overflows.
+	if (![tabView_tabBar isTabBarHidden]) {
+		NSArray *visibleItems = [tabView_tabBar visibleTabViewItems];
+		for (NSTabViewItem *item in [tabView_messages tabViewItems]) {
+			if ([visibleItems containsObject:item] || ![item isKindOfClass:[AIMessageTabViewItem class]]) continue;
+			if ([[(AIMessageTabViewItem *)item chat] unviewedContentCount] > 0) {
+				someUnviewedContent = YES;
+				break;
+			}
 		}
 	}
-	
-	[[tabView_tabBar overflowPopUpButton] setAlternateImage:someUnviewedContent];
+
+	// The overflow button pulses between its two images while a hidden tab has unread messages.
+	MMOverflowPopUpButton *overflowButton = [tabView_tabBar overflowPopUpButton];
+	[overflowButton setSecondImage:(someUnviewedContent
+									? [[NSBundle bundleForClass:[MMTabBarView class]] imageForResource:@"overflowImagePressed"]
+									: nil)];
 }
 
 
@@ -583,7 +591,7 @@
 		[self _updateWindowTitleAndIcon];
 	}
 	
-	if ([[tabView_tabBar visibleTabViewItems] indexOfObject:tabViewItem] >= [tabView_tabBar numberOfVisibleTabViewItems]) {
+	if (![tabView_tabBar isTabBarHidden] && ![[tabView_tabBar visibleTabViewItems] containsObject:tabViewItem]) {
 		//The chat is in the overflow menu. If any chat has unviewed content, it should be animating to demonstrate that.
 		[self updateOverflowMenuUnviewedContentIcon];
 	}
@@ -1181,6 +1189,8 @@
 
 - (NSString *)tabView:(NSTabView *)tabView toolTipForTabViewItem:(NSTabViewItem *)tabViewItem
 {
+	if (![tabViewItem isKindOfClass:[AIMessageTabViewItem class]]) return nil;
+
 	AIChat		*chat = [(AIMessageTabViewItem *)tabViewItem chat];
 	NSString	*tooltip = nil;
 

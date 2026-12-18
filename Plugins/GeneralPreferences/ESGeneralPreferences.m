@@ -17,7 +17,8 @@
 #import <Adium/AIContentControllerProtocol.h>
 #import <Adium/AIInterfaceControllerProtocol.h>
 #import "AISoundController.h"
-#import <ShortcutRecorder/SRRecorderControl.h>
+#import "AIHotKeyRecorderField.h"
+#import "SGKeyCombo.h"
 #import "ESGeneralPreferences.h"
 #import "ESGeneralPreferencesPlugin.h"
 #import "SGHotKeyCenter.h"
@@ -47,8 +48,6 @@
 
 @synthesize shortcutRecorder;
 
-// XXX in order to edit the nib, you need the ShortcutReporter palette
-// You can download it at http://evands.penguinmilitia.net/ShortcutRecorder.palette.zip
 // This comes from http://wafflesoftware.net/shortcut/
 
 + (NSSet *)keyPathsForValuesAffectingChatHistoryDisplayActive
@@ -114,7 +113,7 @@
 	[popUp_tabPositionMenu selectItemWithTag:[[adium.preferenceController preferenceForKey:KEY_TABBAR_POSITION
 																								 group:PREF_GROUP_DUAL_WINDOW_INTERFACE] intValue]];
 
-    self.shortcutRecorder = [[[SRRecorderControl alloc] initWithFrame:placeholder_shortcutRecorder.frame] autorelease];
+    self.shortcutRecorder = [[[AIHotKeyRecorderField alloc] initWithFrame:placeholder_shortcutRecorder.frame] autorelease];
     shortcutRecorder.delegate = self;
     [[placeholder_shortcutRecorder superview] addSubview:shortcutRecorder];
 
@@ -124,15 +123,13 @@
 	if (TISGetInputSourceProperty(currentLayout, kTISPropertyUnicodeKeyLayoutData)) {
 		SGKeyCombo *keyCombo = [[[SGKeyCombo alloc] initWithPlistRepresentation:[adium.preferenceController preferenceForKey:KEY_GENERAL_HOTKEY
 																														 group:PREF_GROUP_GENERAL]] autorelease];
-		[shortcutRecorder setKeyCombo:SRMakeKeyCombo([keyCombo keyCode], [shortcutRecorder carbonToCocoaFlags:[keyCombo modifiers]])];
-		[shortcutRecorder setAnimates:YES];
-		[shortcutRecorder setStyle:SRGreyStyle];
+		[shortcutRecorder setKeyCombo:keyCombo];
 		
-		[label_shortcutRecorder setLocalizedString:AILocalizedString(@"When pressed, this key combination will bring Adium to the front", nil)];
+		[label_shortcutRecorder setLocalizedString:AILocalizedString(@"When pressed, this key combination will bring Fadim to the front", nil)];
 	} else {
 		[shortcutRecorder setEnabled:NO];
 		
-		[label_shortcutRecorder setLocalizedString:AILocalizedString(@"You are using an old-style (rsrc) keyboard layout which Adium does not support.", nil)];
+		[label_shortcutRecorder setLocalizedString:AILocalizedString(@"You are using an old-style (rsrc) keyboard layout which Fadim does not support.", nil)];
 	}
 	
 	CFRelease(currentLayout);
@@ -255,19 +252,12 @@
 	return [menu autorelease];		
 }
 
-- (BOOL)shortcutRecorder:(SRRecorderControl *)aRecorder isKeyCode:(NSInteger)keyCode andFlagsTaken:(NSUInteger)flags reason:(NSString **)aReason
+- (void)hotKeyRecorderField:(AIHotKeyRecorderField *)field didChangeKeyCombo:(SGKeyCombo *)keyCombo
 {
-	return NO;
-}
-
-- (void)shortcutRecorder:(SRRecorderControl *)aRecorder keyComboDidChange:(KeyCombo)newKeyCombo
-{
-	if (aRecorder == shortcutRecorder) {
-		SGKeyCombo *keyCombo = [SGKeyCombo keyComboWithKeyCode:[shortcutRecorder keyCombo].code
-													 modifiers:[shortcutRecorder cocoaToCarbonFlags:[shortcutRecorder keyCombo].flags]];
+	if (field == shortcutRecorder) {
 		[adium.preferenceController setPreference:[keyCombo plistRepresentation]
-											 forKey:KEY_GENERAL_HOTKEY
-											  group:PREF_GROUP_GENERAL];
+										   forKey:KEY_GENERAL_HOTKEY
+											group:PREF_GROUP_GENERAL];
 	}
 }
 

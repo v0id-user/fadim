@@ -34,7 +34,6 @@
 
 #import <AvailabilityMacros.h>
 
-#import "AIAddressBookController.h"
 
 #define KEY_BASE_WRITING_DIRECTION		@"Base Writing Direction"
 #define PREF_GROUP_WRITING_DIRECTION	@"Writing Direction"
@@ -862,17 +861,6 @@
 				  group:PREF_GROUP_WRITING_DIRECTION];
 }
 
-#pragma mark Address Book
-- (ABPerson *)addressBookPerson
-{
-	return [AIAddressBookController personForListObject:self.parentContact];	
-}
-- (void)setAddressBookPerson:(ABPerson *)inPerson
-{
-	[self.parentContact setPreference:[inPerson uniqueId]
-								 forKey:KEY_AB_UNIQUE_ID
-								  group:PREF_GROUP_ADDRESSBOOK];
-}
 
 #pragma mark Applescript
 

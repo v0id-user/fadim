@@ -41,4 +41,11 @@
 - (BOOL)resizable;
 - (BOOL)resizableHorizontally;
 
+/*!
+ * Take controls for features Fadim no longer has out of a pane loaded from an
+ * Adium nib, and close the gap they leave: views below them move up and the
+ * pane shrinks to fit what remains.
+ */
+- (void)removeObsoleteViews:(NSArray *)views;
+
 @end

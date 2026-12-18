@@ -2,7 +2,7 @@
 // Prefix header for all source files of the 'AIUtilities' target in the 'AIUtilities.framework' project.
 //
 
-#include "AIMathCompatibility.h"
+#include <AIUtilities/AIMathCompatibility.h>
 
 #ifdef __OBJC__
 	#import <Cocoa/Cocoa.h>

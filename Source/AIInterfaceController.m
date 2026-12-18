@@ -41,8 +41,8 @@
 #import <Adium/AIService.h>
 #import <Adium/AIServiceIcons.h>
 #import <Adium/AISortController.h>
-#import <Adium/AIMessageWindowController.h>
-#import <Adium/AIMessageTabViewItem.h>
+#import "AIMessageWindowController.h"
+#import "AIMessageTabViewItem.h"
 #import "KNShelfSplitView.h"
 #import <Adium/AIContactList.h>
 #import "AIListOutlineView.h"
