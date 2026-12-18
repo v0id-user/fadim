@@ -309,6 +309,8 @@ def scenario_channel(ctx) -> list[str]:
         "wait-text #fadim 20 hello from peer",
         "wait-text #fadim 20 bold and red text",
         "wait-text #fadim 20 are you there?",
+        "expect-notification 10 fadimuser: are you there?",
+        "expect-no-notification hello from peer",
         "irc-type #fadim hello from fadim",
         "irc-type #fadim مرحبا بالعالم — نص عربي",
         "irc-type #fadim /me waves",
@@ -485,8 +487,10 @@ def scenario_bouncer(ctx) -> list[str]:
         "events",
         "expect-events Content_MessageReceivedGroup 0",
         "expect-events Content_MessageReceivedBackgroundGroup 0",
+        "expect-no-notification missed mention",
         "signal replayed",
         "wait-text #bnc 20 live message after replay",
+        "expect-notification 10 fadimbnc: live mention",
         "events",
         "irc-disconnect",
         "wait-offline 10",
@@ -497,11 +501,13 @@ def scenario_bouncer(ctx) -> list[str]:
         peer.send("PRIVMSG #bnc :live message one")
         ctx.wait_signal("offline", 60)
         peer.send("PRIVMSG #bnc :missed message one")
+        peer.send("PRIVMSG #bnc :fadimbnc: missed mention")
         peer.send("PRIVMSG #bnc :missed message two")
         time.sleep(1)
         ctx.go("missed-sent")
         ctx.wait_signal("replayed", 60)
         peer.send("PRIVMSG #bnc :live message after replay")
+        peer.send("PRIVMSG #bnc :fadimbnc: live mention")
     except Failure as error:
         failures.append(str(error))
     status, output = app.finish()

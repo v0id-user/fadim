@@ -47,6 +47,8 @@
  *   js <chat> <expression>            report the value of a JavaScript expression in the message view
  *   view-state <chat>                 report the message view's queue length and readiness
  *   expect-js <chat> <expression>     fail unless the JavaScript expression is true in the message view
+ *   expect-notification <s> <text>    wait for a notification whose title or body contains the text
+ *   expect-no-notification <text>     fail if any notification so far contains the text
  *   wait-chat <s> <name>              wait until a chat with this name is open
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
  *   expect-alert <s> <text>           wait for a modal alert whose message contains the text
@@ -58,6 +60,7 @@
  */
 
 #import <Cocoa/Cocoa.h>
+#import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
 #import <dlfcn.h>
 #import <mach/mach.h>
@@ -106,6 +109,9 @@
 static NSString *gOut;
 static NSMutableArray<NSString *> *gLines;
 static NSUInteger gFailures;
+/// Notifications the app delivered, as "title\nbody". The probe records them in place of showing
+/// them, so a test run never asks for notification permission or puts banners on the screen.
+static NSMutableArray<NSString *> *gNotifications;
 
 static void FDReport(NSString *line)
 {
@@ -453,6 +459,18 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		NSArray *w = FDWords(argument, 1);
 		NSString *value = FDJS(FDChat(w[0]), [NSString stringWithFormat:@"String(!!(%@))", w[1]]);
 		if (![value isEqualToString:@"true"]) FDFail([NSString stringWithFormat:@"expected true in %@: %@ (got %@)", w[0], w[1], value]);
+	} else if ([command isEqualToString:@"expect-notification"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *text = w[1];
+		FDPoll([w[0] doubleValue], [@"notification " stringByAppendingString:text], ^BOOL{
+			for (NSString *n in gNotifications) if ([n containsString:text]) return YES;
+			return NO;
+		});
+		return NO;
+	} else if ([command isEqualToString:@"expect-no-notification"]) {
+		for (NSString *n in gNotifications) {
+			if ([n containsString:argument]) FDFail([NSString stringWithFormat:@"unexpected notification: %@", n]);
+		}
 	} else if ([command isEqualToString:@"wait-chat"]) {
 		NSArray *w = FDWords(argument, 1);
 		NSString *name = w[1];
@@ -560,6 +578,18 @@ static void FDUIProbeStart(void)
 	NSString *text = [NSString stringWithContentsOfFile:script encoding:NSUTF8StringEncoding error:NULL];
 	gLines = [[text componentsSeparatedByString:@"\n"] mutableCopy];
 	FDReport(@"probe loaded");
+	gNotifications = [NSMutableArray array];
+	Class plugin = objc_getClass("FDNotificationsPlugin");
+	Method deliver = plugin ? class_getInstanceMethod(plugin, sel_registerName("deliverRequest:")) : NULL;
+	if (deliver) {
+		method_setImplementation(deliver, imp_implementationWithBlock(^(id self, UNNotificationRequest *request) {
+			NSString *line = [NSString stringWithFormat:@"%@\n%@", request.content.title, request.content.body];
+			[gNotifications addObject:line];
+			FDReport([@"notification: " stringByAppendingString:[line stringByReplacingOccurrencesOfString:@"\n" withString:@" | "]]);
+		}));
+	} else {
+		FDFail(@"cannot replace notification delivery");
+	}
 	// Start once the app has finished loading its components, or after 60 seconds. A timer in the
 	// common modes also fires while a modal panel runs, so a launch that stops in an alert is still
 	// reported instead of hanging the test.

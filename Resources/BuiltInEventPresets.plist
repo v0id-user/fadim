@@ -14,7 +14,7 @@
 				<key>ActionDetails</key>
 				<dict>
 					<key>BehaviorType</key>
-					<real>1</real>
+					<real>1.0</real>
 				</dict>
 				<key>ActionID</key>
 				<string>BounceDockIcon</string>
@@ -25,7 +25,7 @@
 				<key>ActionDetails</key>
 				<dict>
 					<key>BehaviorType</key>
-					<real>2</real>
+					<real>2.0</real>
 				</dict>
 				<key>ActionID</key>
 				<string>BounceDockIcon</string>
@@ -52,45 +52,33 @@
 		<array>
 			<dict>
 				<key>ActionID</key>
-				<string>Growl</string>
-				<key>EventID</key>
-				<string>FileTransfer_Request</string>
-			</dict>
-			<dict>
-				<key>ActionID</key>
-				<string>Growl</string>
-				<key>EventID</key>
-				<string>FileTransfer_Complete</string>
-			</dict>
-			<dict>
-				<key>ActionID</key>
-				<string>Growl</string>
-				<key>EventID</key>
-				<string>FileTransfer_Failed</string>
-			</dict>
-			<dict>
-				<key>ActionID</key>
-				<string>Growl</string>
+				<string>Notification</string>
 				<key>EventID</key>
 				<string>Contact_StatusOnlineYes</string>
 			</dict>
 			<dict>
 				<key>ActionID</key>
-				<string>Growl</string>
+				<string>Notification</string>
 				<key>EventID</key>
 				<string>Interface_ErrorMessageReceived</string>
 			</dict>
 			<dict>
 				<key>ActionID</key>
-				<string>Growl</string>
+				<string>Notification</string>
 				<key>EventID</key>
 				<string>Content_MessageReceivedBackground</string>
+			</dict>
+			<dict>
+				<key>ActionID</key>
+				<string>Notification</string>
+				<key>EventID</key>
+				<string>Content_GroupChatMention</string>
 			</dict>
 			<dict>
 				<key>ActionDetails</key>
 				<dict>
 					<key>BehaviorType</key>
-					<real>1</real>
+					<real>1.0</real>
 				</dict>
 				<key>ActionID</key>
 				<string>BounceDockIcon</string>
@@ -101,7 +89,7 @@
 				<key>ActionDetails</key>
 				<dict>
 					<key>BehaviorType</key>
-					<real>2</real>
+					<real>2.0</real>
 				</dict>
 				<key>ActionID</key>
 				<string>BounceDockIcon</string>
@@ -142,7 +130,7 @@
 				<key>ActionDetails</key>
 				<dict>
 					<key>BehaviorType</key>
-					<real>2</real>
+					<real>2.0</real>
 				</dict>
 				<key>ActionID</key>
 				<string>BounceDockIcon</string>
@@ -151,27 +139,27 @@
 			</dict>
 			<dict>
 				<key>ActionID</key>
-				<string>Growl</string>
+				<string>Notification</string>
 				<key>EventID</key>
 				<string>Interface_ErrorMessageReceived</string>
 			</dict>
 			<dict>
 				<key>ActionID</key>
-				<string>Growl</string>
+				<string>Notification</string>
 				<key>EventID</key>
 				<string>Content_MessageReceivedBackground</string>
+			</dict>
+			<dict>
+				<key>ActionID</key>
+				<string>Notification</string>
+				<key>EventID</key>
+				<string>Content_GroupChatMention</string>
 			</dict>
 			<dict>
 				<key>ActionID</key>
 				<string>DockOverlay</string>
 				<key>EventID</key>
 				<string>Content_MessageReceivedBackground</string>
-			</dict>
-			<dict>
-				<key>ActionID</key>
-				<string>Growl</string>
-				<key>EventID</key>
-				<string>FileTransfer_Complete</string>
 			</dict>
 		</array>
 		<key>Name</key>
