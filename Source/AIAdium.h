@@ -23,7 +23,7 @@
  * You can find more about Adium at <http://www.adium.im/about/>.
  */
 
-@class  AICorePluginLoader, AICoreComponentLoader;
+@class  AICoreComponentLoader;
 
 @protocol	AIAccountController, AIChatController, AIContactAlertsController, AIDebugController,
 			AIPreferenceController, AIMenuController, AIApplescriptabilityController, AIStatusController,
@@ -53,7 +53,6 @@
 	NSObject <AIDebugController>						*debugController;
 
 	AICoreComponentLoader		*componentLoader;
-	AICorePluginLoader			*pluginLoader;
 	
 	NSMutableArray					*queuedURLEvents;
 	NSString							*queuedLogPathToShow;

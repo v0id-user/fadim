@@ -16,7 +16,6 @@
 
 enum {
 	AICachesDirectory = 400,
-	AIPluginsDirectory = 405,
 	AIContactListDirectory = 410,
 	AIDockIconsDirectory = 411,
 	AIEmoticonsDirectory = 412,

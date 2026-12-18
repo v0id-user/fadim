@@ -21,7 +21,6 @@
 #import "AIContactController.h"
 #import "AIContentController.h"
 #import "AICoreComponentLoader.h"
-#import "AICorePluginLoader.h"
 //#import "AICrashController.h"
 #import "AIDockController.h"
 #import "AIEmoticonController.h"
@@ -46,7 +45,6 @@
 #import <Adium/AIListContact.h>
 #import <Adium/AIService.h>
 #import <Adium/AIContactHidingController.h>
-#import <Adium/AdiumAuthorization.h>
 #import <sys/sysctl.h>
 #import "ESDebugController.h"
 
@@ -96,7 +94,7 @@ static NSString	*prefsCategory;
 
 #pragma mark Loaders
 
-@synthesize componentLoader, pluginLoader;
+@synthesize componentLoader;
 
 #pragma mark Notifications
 //This is a compatibility alias to avoid breaking older plugins. It used to return a separate notification center
@@ -181,7 +179,6 @@ static NSString	*prefsCategory;
 	accountController = [[AIAccountController alloc] init];
 	contactController = [[AIContactController alloc] init];
 	[AIContactHidingController sharedController];
-	[AdiumAuthorization start];
 	chatController = [[AIChatController alloc] init];
 	contentController = [[AIContentController alloc] init];
 	dockController = [[AIDockController alloc] init];
@@ -197,7 +194,6 @@ static NSString	*prefsCategory;
 	//Plugins and components should always init last, since they rely on everything else.
 	pool = [[NSAutoreleasePool alloc] init];
 	componentLoader = [[AICoreComponentLoader alloc] init];
-	pluginLoader = [[AICorePluginLoader alloc] init];
 	[pool release];
 
 	//Finish initing
@@ -341,7 +337,6 @@ static NSString	*prefsCategory;
 	[preferenceController closePreferenceWindow:nil];
 
 	//Close the controllers in reverse order
-	[pluginLoader controllerWillClose]; 				//** First because plugins rely on all the controllers
 	[componentLoader controllerWillClose];				//** First because components rely on all the controllers
 	[statusController controllerWillClose];				//** Before accountController so account states are saved before being set to offline
 	[chatController controllerWillClose];				//** Before interfaceController so chats can be correctly closed
@@ -554,21 +549,7 @@ static NSString	*prefsCategory;
 	 * We reassign the extension so that regardless of its original case we end up with the case we want; this allows installation of
 	 * xtras to proceed properly on case-sensitive file systems.
 	 */
-    if ([extension caseInsensitiveCompare:@"AdiumPlugin"] == NSOrderedSame) {
-        destination = [AISearchPathForDirectories(AIPluginsDirectory) objectAtIndex:0];
-        //Plugins haven't been loaded yet if the application isn't done loading, so only request a restart if it has finished loading already 
-        requiresRestart = completedApplicationLoad;
-        fileDescription = AILocalizedString(@"Adium plugin",nil);
-		extension = @"AdiumPlugin";
-
-    } else if ([extension caseInsensitiveCompare:@"AdiumLibpurplePlugin"] == NSOrderedSame) {
-        destination = [AISearchPathForDirectories(AIPluginsDirectory) objectAtIndex:0];
-        //Plugins haven't been loaded yet if the application isn't done loading, so only request a restart if it has finished loading already 
-        requiresRestart = completedApplicationLoad;
-        fileDescription = AILocalizedString(@"Adium plugin",nil);
-		extension = @"AdiumLibpurplePlugin";
-
-	} else if ([extension caseInsensitiveCompare:@"AdiumIcon"] == NSOrderedSame) {
+	if ([extension caseInsensitiveCompare:@"AdiumIcon"] == NSOrderedSame) {
 		destination = [AISearchPathForDirectories(AIDockIconsDirectory) objectAtIndex:0];
         fileDescription = AILocalizedString(@"dock icon set",nil);
 		prefsButton = AILocalizedString(@"Open Appearance Prefs",nil);

@@ -25,7 +25,6 @@
 #define APPLICATION_SUPPORT			@"Application Support"
 #define ADIUM_APP_SUPPORT			@"Fadim"
 
-#define PLUGINS_DIRECTORY			@"PlugIns"
 #define CONTACT_LIST_DIRECTORY		@"Contact List"
 #define DOCK_ICONS_DIRECTORY		@"Dock Icons"
 #define EMOTICONS_DIRECTORY			@"Emoticons"
@@ -64,10 +63,6 @@ NSArray *AISearchPathForDirectoriesInDomainsExpanding(NSUInteger directory, NSUI
 		directory = NSLibraryDirectory;
 		domainMask &= NSUserDomainMask; // Only search ~
 		externalRelativePath = [NSArray arrayWithObjects:CACHES_DIRECTORY, ADIUM_CACHES, nil];
-	} else if (directory == AIPluginsDirectory) {
-		//Special case; PlugIns isn't inside Resources/
-		internalRelativePath = [NSArray arrayWithObjects:BUNDLE_CONTENTS, PLUGINS_DIRECTORY, nil];
-		adiumResourceName = PLUGINS_DIRECTORY;
 	} else if (directory == AIContactListDirectory) {
 		adiumResourceName = CONTACT_LIST_DIRECTORY;
 	} else if (directory == AIDockIconsDirectory) {

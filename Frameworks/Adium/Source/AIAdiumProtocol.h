@@ -14,7 +14,7 @@
  * write to the Free Software Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
-@class AICoreComponentLoader, AICorePluginLoader;
+@class AICoreComponentLoader;
 
 typedef enum {
 	AIQuitConfirmAlways = 0,
@@ -51,7 +51,6 @@ typedef enum {
 @property (readonly, nonatomic) NSObject<AIApplescriptabilityController> *applescriptabilityController;
 
 @property (readonly, nonatomic) AICoreComponentLoader *componentLoader;
-@property (readonly, nonatomic) AICorePluginLoader *pluginLoader;
 
 @property (readonly, nonatomic) NSString *applicationSupportDirectory;
 - (NSString *)createResourcePathForName:(NSString *)name;

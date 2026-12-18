@@ -387,52 +387,6 @@
 				<string>com.adiumx.xtra</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>Adium plug-in</string>
-			<key>UTTypeIconFile</key>
-			<string>AdiumPlugin.icns</string>
-			<key>UTTypeIdentifier</key>
-			<string>com.adiumx.plugin</string>
-			<key>UTTypeReferenceURL</key>
-			<string>http://xtras.adium.im</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>com.apple.ostype</key>
-				<string>AdIM</string>
-				<key>public.filename-extension</key>
-				<array>
-					<string>AdiumPlugin</string>
-				</array>
-			</dict>
-		</dict>
-		<dict>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>com.adiumx.xtra</string>
-			</array>
-			<key>UTTypeDescription</key>
-			<string>Adium Libpurple plug-in</string>
-			<key>UTTypeIconFile</key>
-			<string>AdiumPlugin.icns</string>
-			<key>UTTypeIdentifier</key>
-			<string>com.adiumx.libpurpleplugin</string>
-			<key>UTTypeReferenceURL</key>
-			<string>http://xtras.adium.im</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>com.apple.ostype</key>
-				<string>AdIM</string>
-				<key>public.filename-extension</key>
-				<array>
-					<string>AdiumLibpurplePlugin</string>
-				</array>
-			</dict>
-		</dict>
-		<dict>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>com.adiumx.xtra</string>
-			</array>
-			<key>UTTypeDescription</key>
 			<string>Adium WebKit Message View style</string>
 			<key>UTTypeIconFile</key>
 			<string>AdiumMessageStyle.icns</string>
