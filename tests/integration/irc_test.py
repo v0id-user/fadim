@@ -498,6 +498,77 @@ def scenario_bouncer(ctx) -> list[str]:
     return failures
 
 
+def scenario_untrusted(ctx) -> list[str]:
+    """Markup and script in messages and topics show as text, links are real links but never
+    javascript:, and irc:// links open channels (with keys) and private chats, refusing broken ones."""
+    ergo = ctx.ergo()
+    peer = ctx.peer("peer", ergo.port)
+    peer.send("JOIN #fadim")
+    peer.expect(lambda l: " 366 peer #fadim " in l, "NAMES end")
+    peer.send("TOPIC #fadim :<i>topic</i> <img src=x onerror=document.title='pwned'>")
+    peer.expect(lambda l: " TOPIC #fadim " in l, "topic set")
+    peer.send("JOIN #keyed")
+    peer.expect(lambda l: " 366 peer #keyed " in l, "#keyed created")
+    peer.send("MODE #keyed +k sekrit")
+    peer.expect(lambda l: "MODE #keyed +k" in l, "#keyed has a key")
+
+    port = ergo.port
+    app = ctx.app(probe_script(
+        f"irc-account fadimuser 127.0.0.1 {port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #fadim",
+        "wait-participant #fadim 20 peer",
+        "wait-text #fadim 20 <b>not bold</b>",
+        "wait-text #fadim 20 <img src=x onerror=document.title='pwned'>",
+        "wait-text #fadim 20 <script>document.title='pwned'</script>",
+        "wait-text #fadim 20 javascript:document.title='pwned'",
+        "wait-text #fadim 20 https://example.org/a?b=c&d=e",
+        "wait 1",
+        "expect-js #fadim document.title != 'pwned'",
+        "expect-js #fadim document.querySelectorAll('#Chat img[src=\"x\"], #Chat script, #topic img, #topic i').length == 0",
+        "expect-js #fadim ![].some.call(document.querySelectorAll('#Chat b, #Chat strong'), function(e) { return e.textContent == 'not bold'; })",
+        "expect-js #fadim document.querySelectorAll('#Chat a[href^=\"javascript:\" i]').length == 0",
+        "expect-js #fadim document.querySelectorAll('#Chat a[href=\"https://example.org/a?b=c&d=e\"]').length == 1",
+        "expect-topic #fadim <i>topic</i>",
+        f"open-url irc://127.0.0.1:{port}/linked",
+        "wait-chat 20 #linked",
+        f"open-url irc://127.0.0.1:{port}/#keyed?sekrit",
+        "wait-chat 20 #keyed",
+        "wait-participant #keyed 20 peer",
+        f"open-url irc://127.0.0.1:{port}/peer,isnick",
+        "wait-chat 20 peer",
+        "irc-type peer hello through a link",
+        f"open-url irc://127.0.0.1:{port}/bad%0D%0AQUIT",
+        "open-url https://example.org/",
+        "wait 2",
+        "signal links-done",
+        "irc-disconnect",
+        "wait-offline 10",
+    ))
+
+    failures: list[str] = []
+    try:
+        peer.expect(lambda l: "JOIN #fadim" in l and l.startswith(":fadimuser!"), "Fadim joining")
+        peer.send("PRIVMSG #fadim :<b>not bold</b>")
+        peer.send("PRIVMSG #fadim :<img src=x onerror=document.title='pwned'>")
+        peer.send("PRIVMSG #fadim :<script>document.title='pwned'</script>")
+        peer.send("PRIVMSG #fadim :javascript:document.title='pwned'")
+        peer.send("PRIVMSG #fadim :https://example.org/a?b=c&d=e")
+        peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("JOIN #keyed"), "Fadim joining #keyed with its key")
+        peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG peer :hello through a link"), "private message from a link")
+        ctx.wait_signal("links-done", 60)
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    joins = [l for l in peer.lines if l.startswith(":fadimuser!") and " JOIN " in l]
+    if any("bad" in l for l in joins):
+        failures.append("a link with CR LF in its channel was followed: " + repr(joins))
+    return failures
+
+
 def scenario_busy(ctx) -> list[str]:
     """A busy channel: hundreds of members, a burst of messages, and a view that stays where the
     user scrolled while new messages arrive."""
@@ -565,6 +636,7 @@ SCENARIOS = {
     "tls-trust": (scenario_tls_trust, ["ergo"]),
     "sasl": (scenario_sasl, ["ergo"]),
     "bouncer": (scenario_bouncer, ["ergo", "soju", "sojudb"]),
+    "untrusted": (scenario_untrusted, ["ergo"]),
     "busy": (scenario_busy, ["ergo"]),
 }
 

@@ -46,6 +46,9 @@
  *   expect-at-bottom <chat> / expect-not-at-bottom <chat>
  *   js <chat> <expression>            report the value of a JavaScript expression in the message view
  *   view-state <chat>                 report the message view's queue length and readiness
+ *   expect-js <chat> <expression>     fail unless the JavaScript expression is true in the message view
+ *   wait-chat <s> <name>              wait until a chat with this name is open
+ *   open-url <url>                    hand the app a URL, as opening a link in another app does
  *   expect-alert <s> <text>           wait for a modal alert whose message contains the text
  *   alert-button <title>              press a button of the open modal alert
  *   signal <name>                     create <out>/signal-<name> for the test driver
@@ -63,6 +66,7 @@
 
 /// The Adium objects the probe talks to, declared here so the probe needs none of their headers.
 @interface NSObject (FDProbeAdium)
+- (void)handleURLEvent:(NSAppleEventDescriptor *)event withReplyEvent:(NSAppleEventDescriptor *)replyEvent;
 - (id)accountController;
 - (id)chatController;
 - (id)interfaceController;
@@ -445,6 +449,21 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 	} else if ([command isEqualToString:@"js"]) {
 		NSArray *w = FDWords(argument, 1);
 		FDReport([NSString stringWithFormat:@"js %@ = %@", w[0], FDJS(FDChat(w[0]), w[1])]);
+	} else if ([command isEqualToString:@"expect-js"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *value = FDJS(FDChat(w[0]), [NSString stringWithFormat:@"String(!!(%@))", w[1]]);
+		if (![value isEqualToString:@"true"]) FDFail([NSString stringWithFormat:@"expected true in %@: %@ (got %@)", w[0], w[1], value]);
+	} else if ([command isEqualToString:@"wait-chat"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *name = w[1];
+		FDPoll([w[0] doubleValue], [@"chat " stringByAppendingString:name], ^BOOL{ return FDChat(name) != nil; });
+		return NO;
+	} else if ([command isEqualToString:@"open-url"]) {
+		NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
+		                                                                targetDescriptor:nil returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+		[event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:argument] forKeyword:keyDirectObject];
+		// The handler Fadim registers for kAEGetURL with NSAppleEventManager.
+		[(id)[NSApp delegate] handleURLEvent:event withReplyEvent:[NSAppleEventDescriptor nullDescriptor]];
 	} else if ([command isEqualToString:@"expect-alert"]) {
 		NSArray *w = FDWords(argument, 1);
 		NSString *text = w[1];
@@ -476,7 +495,9 @@ static void FDRunLine(NSString *line)
 	NSRange space = [line rangeOfString:@" "];
 	NSString *command = space.location == NSNotFound ? line : [line substringToIndex:space.location];
 	NSString *argument = space.location == NSNotFound ? @"" : [line substringFromIndex:space.location + 1];
-	FDReport([@"> " stringByAppendingString:line]);
+	static CFAbsoluteTime start;
+	if (!start) start = CFAbsoluteTimeGetCurrent();
+	FDReport([NSString stringWithFormat:@"> %@  [%.1fs]", line, CFAbsoluteTimeGetCurrent() - start]);
 
 	if ([command isEqualToString:@"wait"]) {
 		CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + argument.doubleValue, 0, 0, 0, ^(CFRunLoopTimerRef t) { FDRunNext(); });
@@ -539,10 +560,16 @@ static void FDUIProbeStart(void)
 	NSString *text = [NSString stringWithContentsOfFile:script encoding:NSUTF8StringEncoding error:NULL];
 	gLines = [[text componentsSeparatedByString:@"\n"] mutableCopy];
 	FDReport(@"probe loaded");
-	// A timer in the common modes also fires while a modal panel runs, so a launch
-	// that stops in an alert is still reported instead of hanging the test.
-	CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 2, 0, 0, 0, ^(CFRunLoopTimerRef t) {
-		FDReport([NSString stringWithFormat:@"launched modal=%@", [NSApp modalWindow].title ?: @"none"]);
+	// Start once the app has finished loading its components, or after 60 seconds. A timer in the
+	// common modes also fires while a modal panel runs, so a launch that stops in an alert is still
+	// reported instead of hanging the test.
+	CFAbsoluteTime giveUp = CFAbsoluteTimeGetCurrent() + 60;
+	CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 0.5, 0.25, 0, 0, ^(CFRunLoopTimerRef t) {
+		id delegate = [NSApp delegate];
+		BOOL loaded = delegate && [[delegate valueForKey:@"completedApplicationLoad"] boolValue];
+		if (!loaded && !NSApp.modalWindow && CFAbsoluteTimeGetCurrent() < giveUp) return;
+		CFRunLoopTimerInvalidate(t);
+		FDReport([NSString stringWithFormat:@"launched loaded=%d modal=%@", loaded, [NSApp modalWindow].title ?: @"none"]);
 		FDRunNext();
 	});
 	CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
