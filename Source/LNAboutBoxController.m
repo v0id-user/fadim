@@ -14,6 +14,7 @@
  * write to the Free Software Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
+#import "AIAdium.h"
 #import "AISoundController.h"
 #import "LNAboutBoxController.h"
 #import <AIUtilities/AIEventAdditions.h>
@@ -22,13 +23,11 @@
 #import <AIUtilities/AIApplicationAdditions.h>
 
 #define ABOUT_BOX_NIB		@"AboutBox"
-#define	ADIUM_SITE_LINK		AILocalizedString(@"http://www.adium.im","Adium homepage. Only localize if a translated version of the page exists.")
 
 @interface LNAboutBoxController ()
 - (id)initWithWindowNibName:(NSString *)windowNibName;
 
 - (NSString *)AI_applicationVersion:(BOOL)withBuild;
-- (NSString *)AI_applicationDate;
 @end
 
 @implementation LNAboutBoxController
@@ -68,7 +67,7 @@ LNAboutBoxController *sharedAboutBoxInstance = nil;
     [textField_version setStringValue:[self AI_applicationVersion:NO]];
     
 	// Set the localized values
-	[button_homepage setLocalizedString:AILocalizedString(@"Adium Homepage",nil)];
+	[button_homepage setLocalizedString:AILocalizedString(@"Fadim on GitHub",nil)];
 	[button_license setLocalizedString:AILocalizedString(@"License",nil)];
 
     [[self window] betterCenter];
@@ -82,10 +81,10 @@ LNAboutBoxController *sharedAboutBoxInstance = nil;
     [sharedAboutBoxInstance autorelease]; sharedAboutBoxInstance = nil;
 }
 
-// Visit the Adium homepage
+// Visit Fadim's repository
 - (IBAction)visitHomepage:(id)sender
 {
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"http://www.adium.im"]];
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:FADIM_REPOSITORY_PAGE]];
 }
 
 // Receive the flags changed event for starting/stopping the automatic scroll via option
@@ -108,28 +107,12 @@ LNAboutBoxController *sharedAboutBoxInstance = nil;
     }
 }
 
-// Returns the current version of Adium
+// Returns the version, and with the build number when asked
 - (NSString *)AI_applicationVersion:(BOOL)withBuild
 {
-    NSString *version = [NSApp applicationVersion];
-
-    return [NSString stringWithFormat:@"%@%@ (%@)", @"Version ",
-                                    	(version ? version : @"X"),
-            							(withBuild ? [[NSBundle mainBundle] objectForInfoDictionaryKey:@"AIBuildIdentifier"]
-                                                	: [self AI_applicationDate])];
-}
-
-// Returns the formatted build date of Adium
-- (NSString *)AI_applicationDate
-{
-	NSTimeInterval date = [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"AIBuildDate"] doubleValue];
-	__block NSString *ret;
-	
-	[NSDateFormatter withLocalizedShortDateFormatterPerform:^(NSDateFormatter *shortDateFormatter){
-		ret = [[shortDateFormatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:date]] retain];
-	}];
-	
-	return [ret autorelease];
+	NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+	NSString *version = [NSString stringWithFormat:AILocalizedString(@"Version %@", nil), info[@"CFBundleShortVersionString"] ?: @"?"];
+	return withBuild ? [NSString stringWithFormat:AILocalizedString(@"%@ (build %@)", "version, then build number"), version, info[@"CFBundleVersion"] ?: @"?"] : version;
 }
 
 #pragma mark Software License

@@ -49,6 +49,7 @@
  *   expect-js <chat> <expression>     fail unless the JavaScript expression is true in the message view
  *   expect-notification <s> <text>    wait for a notification whose title or body contains the text
  *   save-menus <file>                 write the menu bar's menus and items to <out>/<file>
+ *   menu-action <selector>            send a menu action, as choosing its menu item does
  *   expect-no-notification <text>     fail if any notification so far contains the text
  *   wait-chat <s> <name>              wait until a chat with this name is open
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
@@ -468,6 +469,8 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			return NO;
 		});
 		return NO;
+	} else if ([command isEqualToString:@"menu-action"]) {
+		if (![NSApp sendAction:NSSelectorFromString(argument) to:nil from:nil]) FDFail([@"nothing handled " stringByAppendingString:argument]);
 	} else if ([command isEqualToString:@"save-menus"]) {
 		NSMutableString *text = [NSMutableString string];
 		for (NSMenuItem *top in NSApp.mainMenu.itemArray) {
