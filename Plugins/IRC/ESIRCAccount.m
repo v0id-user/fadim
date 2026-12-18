@@ -357,9 +357,9 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 {
 	if (session != _session) return;
 	[self runConnectCommands];
+	// didConnect also sends the current status, away or not.
 	[self didConnect];
 	[self monitorListedContacts];
-	[self sendAwayForStatus:self.statusState];
 }
 
 - (void)sessionIsReady:(FDIRCSession *)session
@@ -425,11 +425,6 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 - (void)setStatusState:(AIStatus *)statusState usingStatusMessage:(NSAttributedString *)statusMessage
 {
 	[self sendAwayForStatus:statusState message:statusMessage.string];
-}
-
-- (void)sendAwayForStatus:(AIStatus *)statusState
-{
-	[self sendAwayForStatus:statusState message:statusState.statusMessageString];
 }
 
 - (void)sendAwayForStatus:(AIStatus *)statusState message:(NSString *)message
