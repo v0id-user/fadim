@@ -15,6 +15,8 @@
  */
 
 #import "AITemporaryIRCAccountWindowController.h"
+#import "ESIRCAccount.h"
+#import "FDIRCLink.h"
 
 #import "AIEditAccountWindowController.h"
 #import <Adium/AIAccountControllerProtocol.h>
@@ -28,22 +30,22 @@
 @implementation AITemporaryIRCAccountWindowController
 
 /*!
- * @brief Prompt for adding a new (temporary) IRC account after the user clicked an irc://-link.
+ * @brief Prompt for adding a new (temporary) IRC account after the user clicked an irc:// or ircs:// link.
  *
- * @param newChannel The channel part of the IRC link 
- * @param newServer The server part of the link
- * @param newPort The port number of the link, or -1 if no port number specified (will assume 6667)
- * @param newPassword The password part of the link. This is the password of the channel, _not_ the password of the account!
+ * The account uses TLS for ircs:// links and plain text for irc:// links, on the link's port or the
+ * scheme's usual one (6697 or 6667). Advanced... changes either before connecting.
  */
-- (id)initWithChannel:(NSString *)newChannel server:(NSString *)newServer port:(NSInteger)newPort andPassword:(NSString *)newPassword
+- (id)initWithLink:(FDIRCLink *)newLink
 {
 	if((self = [super initWithWindowNibName:@"TemporaryIRCAccountWindow"])) {
-		channel = [newChannel retain];
-		server = [newServer retain];
-		port = (newPort == -1 ? 6667 : newPort);
-		password = [newPassword retain];
+		link = [newLink retain];
 	}
 	return self;
+}
+
+- (NSInteger)port
+{
+	return link.port ?: (link.useTLS ? 6697 : 6667);
 }
 
 - (void)show
@@ -53,9 +55,8 @@
 
 - (void)dealloc
 {
-	[channel release];
-	[server release];
-	[password release];
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	[link release];
 	
 	[account release];
 	
@@ -76,12 +77,11 @@
 {
 	[super windowDidLoad];
 	
-	[textField_explanation setStringValue:[NSString stringWithFormat:AILocalizedString(@"You need to create a new IRC account to connect to irc://%@%@/%@:", nil),
-										   server,
-										   (port == 6667 ? @"" : [NSString stringWithFormat:@":%li", (long)port]),
-										   channel]];
+	NSString *address = [NSString stringWithFormat:@"%@://%@%@/%@", (link.useTLS ? @"ircs" : @"irc"), link.host,
+	                     (link.port ? [NSString stringWithFormat:@":%li", (long)link.port] : @""), (link.target ?: @"")];
+	[textField_explanation setStringValue:[NSString stringWithFormat:AILocalizedString(@"You need to create a new IRC account to connect to %@:", nil), address]];
 	
-	[textField_server setStringValue:server];
+	[textField_server setStringValue:link.host];
 	
 	[label_name setLocalizedString:AILocalizedString(@"Nickname:", "Name for IRC user names")];
 	[label_server setLocalizedString:AILocalizedString(@"Server:", nil)];
@@ -116,7 +116,7 @@
 	NSString *host = [textField_server stringValue];
 	
 	//Use the supplied host if the text field is empty
-	if (!host || ![host length]) host = server;
+	if (!host || ![host length]) host = link.host;
 	
 	return host;
 }
@@ -127,7 +127,9 @@
 		account = [[adium.accountController createAccountWithService:[adium.accountController firstServiceWithServiceID:@"IRC"]
 																 UID:self.UID] retain];
 		
-		[account setPreference:server forKey:KEY_CONNECT_HOST group:GROUP_ACCOUNT_STATUS];
+		[account setPreference:link.host forKey:KEY_CONNECT_HOST group:GROUP_ACCOUNT_STATUS];
+		[account setPreference:[NSNumber numberWithInteger:self.port] forKey:KEY_CONNECT_PORT group:GROUP_ACCOUNT_STATUS];
+		[account setPreference:[NSNumber numberWithBool:link.useTLS] forKey:KEY_IRC_USE_SSL group:GROUP_ACCOUNT_STATUS];
 	}
 	
 	return account;
@@ -195,13 +197,10 @@
 
 - (void)accountConnected:(NSNotification *)not
 {
-	[adium.chatController chatWithName:channel
-							identifier:nil
-							 onAccount:account
-					  chatCreationInfo:[NSDictionary dictionaryWithObjectsAndKeys:
-										channel, @"channel",
-										password, @"password", /* may be nil, so should be last */
-										nil]];
+	[[NSNotificationCenter defaultCenter] removeObserver:self name:ACCOUNT_CONNECTED object:account];
+	if (link.target && [account isKindOfClass:[ESIRCAccount class]]) {
+		[(ESIRCAccount *)account openLinkTarget:link.target isNick:link.targetIsNick key:link.key];
+	}
 	
 	[[self window] performClose:nil];
 }

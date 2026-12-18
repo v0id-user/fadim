@@ -1461,6 +1461,25 @@ static NSArray<NSString *> *FDSplitFirstWord(NSString *text)
 	}
 }
 
+- (void)openLinkTarget:(NSString *)target isNick:(BOOL)isNick key:(NSString *)key
+{
+	AIChat *chat;
+	if (isNick) {
+		chat = [adium.chatController chatWithContact:[self contactForNick:target]];
+	} else {
+		chat = [self existingChatForChannel:target];
+		if (!chat) {
+			NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:target forKey:@"channel"];
+			if (key) info[@"password"] = key;
+			chat = [adium.chatController chatWithName:target identifier:nil onAccount:self chatCreationInfo:info];
+		} else if (_session.registered && ![_session channelNamed:target].joined) {
+			[_session joinChannel:target key:key];
+		}
+	}
+	[adium.interfaceController openChat:chat];
+	[adium.interfaceController setActiveChat:chat];
+}
+
 - (void)requestChannelList:(NSString *)filter
 {
 	if (!_session.registered) return;

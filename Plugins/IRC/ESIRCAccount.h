@@ -54,5 +54,8 @@ typedef enum {
 - (void)sendRawCommand:(NSString *)command;
 /// Ask the server for its channel list; results go to the channel list window.
 - (void)requestChannelList:(NSString *)filter;
+/// Open the channel or private chat an irc:// link names and bring it to the front. A channel is joined
+/// when the account is connected, or as soon as it connects. key may be nil.
+- (void)openLinkTarget:(NSString *)target isNick:(BOOL)isNick key:(NSString *)key;
 
 @end

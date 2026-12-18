@@ -17,7 +17,7 @@
 #import <Adium/AIWindowController.h>
 #import <Adium/AIStatus.h>
 
-@class AIAccount;
+@class AIAccount, FDIRCLink;
 
 @interface AITemporaryIRCAccountWindowController : AIWindowController {
 	IBOutlet	NSTextField		*textField_explanation;
@@ -36,14 +36,10 @@
 	
 	AIAccount	*account;
 	
-	NSString	*channel;
-	NSString	*server;
-	NSInteger	port;
-	NSString	*password;
-	
+	FDIRCLink	*link;
 }
 
-- (id)initWithChannel:(NSString *)newChannel server:(NSString *)newServer port:(NSInteger)newPort andPassword:(NSString *)newPassword;
+- (id)initWithLink:(FDIRCLink *)newLink;
 - (void)show __attribute__((ns_consumes_self));
 - (IBAction)okay:(id)sender;
 - (IBAction)displayAdvanced:(id)sender;
