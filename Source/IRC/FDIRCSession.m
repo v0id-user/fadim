@@ -176,6 +176,9 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	NSDate *_registeredAt;
 
 	NSMutableOrderedSet<NSString *> *_recentMsgids;
+	// Last-seen time of each conversation when its current replay began; showing a replayed message
+	// moves the live last-seen time forward, and later messages of the same replay must not compare to that.
+	NSMutableDictionary<NSString *, id> *_historyCutoffs;
 	NSMutableArray<NSString *> *_pendingEchoes;
 	NSMutableArray<NSDate *> *_ctcpReplyTimes;
 	NSMutableSet<NSString *> *_historyRequested;
@@ -206,6 +209,7 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 		_sendQueue = [NSMutableArray array];
 		_tokens = _configuration.floodBurst;
 		_recentMsgids = [NSMutableOrderedSet orderedSet];
+		_historyCutoffs = [NSMutableDictionary dictionary];
 		_pendingEchoes = [NSMutableArray array];
 		_ctcpReplyTimes = [NSMutableArray array];
 		_historyRequested = [NSMutableSet set];
@@ -982,9 +986,16 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 		[_recentMsgids addObject:message.msgid];
 		if (_recentMsgids.count > FDRecentMessageIDs) [_recentMsgids removeObjectAtIndex:0];
 	}
+	NSString *key = message.conversation.lowercaseString ?: @"";
 	if (message.isHistory) {
-		NSDate *lastSeen = [self lastSeenForConversation:message.conversation];
-		if (lastSeen && [message.date compare:lastSeen] != NSOrderedDescending) return YES;
+		id cutoff = _historyCutoffs[key];
+		if (!cutoff) {
+			cutoff = [self lastSeenForConversation:message.conversation] ?: [NSNull null];
+			_historyCutoffs[key] = cutoff;
+		}
+		if (cutoff != [NSNull null] && [message.date compare:cutoff] != NSOrderedDescending) return YES;
+	} else {
+		[_historyCutoffs removeObjectForKey:key];
 	}
 	return NO;
 }
@@ -1593,6 +1604,7 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 			[self deliverMultiline:batch];
 		}
 		[_batches removeObjectForKey:name];
+		if (!_batches.count) [_historyCutoffs removeAllObjects];
 	}
 }
 
