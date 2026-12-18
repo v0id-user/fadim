@@ -1,0 +1,551 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pyyaml>=6"]
+# ///
+"""Fadim integration tests against IRC servers running on this machine.
+
+    uv run tests/integration/irc_test.py <Fadim.app> <FDUIProbe.dylib> <out-dir> [scenario ...]
+
+Each scenario starts its own servers on 127.0.0.1 with fresh state, runs Fadim with the UI
+probe in a throwaway home folder, and drives a scripted peer client against the same server.
+Nothing leaves the machine and no real account or credential is used.
+
+Servers are looked up on PATH or in FADIM_ERGO, FADIM_SOJU and FADIM_SOJUDB. A scenario whose
+server is missing is reported as SKIP, never as a pass.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+RUN_UI = ROOT / "tests" / "run-ui.sh"
+
+
+def find_tool(name: str) -> str | None:
+    return os.environ.get(f"FADIM_{name.upper()}") or shutil.which(name)
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_for_port(port: int, timeout: float = 15.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError(f"nothing listens on port {port}")
+
+
+class Failure(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------------------------
+# A scripted IRC client: the "other person" in the channel.
+
+
+class Peer:
+    def __init__(self, nick: str, port: int, log: Path, password: str | None = None):
+        self.nick = nick
+        self.lines: list[str] = []
+        self.cond = threading.Condition()
+        self.log = log.open("a", encoding="utf-8")
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.sock.settimeout(None)
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+        if password:
+            self.send(f"PASS {password}")
+        self.send(f"NICK {nick}")
+        self.send(f"USER {nick} 0 * :Fadim test peer")
+        self.expect(lambda l: f" 001 {nick} " in l, "registration")
+        # Answer PINGs for the whole run.
+
+    def _read(self) -> None:
+        buffer = b""
+        while True:
+            try:
+                data = self.sock.recv(65536)
+            except OSError:
+                break
+            if not data:
+                break
+            buffer += data
+            while b"\r\n" in buffer:
+                raw, buffer = buffer.split(b"\r\n", 1)
+                line = raw.decode("utf-8", "replace")
+                self.log.write(f"<< {line}\n")
+                self.log.flush()
+                if line.startswith("PING "):
+                    self.send("PONG " + line[5:])
+                with self.cond:
+                    self.lines.append(line)
+                    self.cond.notify_all()
+
+    def send(self, line: str) -> None:
+        self.log.write(f">> {line}\n")
+        self.log.flush()
+        self.sock.sendall(line.encode("utf-8") + b"\r\n")
+
+    def expect(self, predicate: Callable[[str], bool], what: str, timeout: float = 30.0, start: int = 0) -> str:
+        deadline = time.time() + timeout
+        with self.cond:
+            index = start
+            while True:
+                while index < len(self.lines):
+                    if predicate(self.lines[index]):
+                        return self.lines[index]
+                    index += 1
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise Failure(f"{self.nick} never saw {what}")
+                self.cond.wait(remaining)
+
+    def mark(self) -> int:
+        with self.cond:
+            return len(self.lines)
+
+    def close(self) -> None:
+        try:
+            self.send("QUIT :done")
+        except OSError:
+            pass
+        self.sock.close()
+
+
+# ---------------------------------------------------------------------------------------------
+# Servers
+
+
+class Ergo:
+    def __init__(self, work: Path):
+        self.binary = find_tool("ergo")
+        self.dir = work / "ergo"
+        self.port = free_port()
+        self.tls_port = free_port()
+        self.proc: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        self.dir.mkdir(parents=True)
+        config = yaml.safe_load(subprocess.run([self.binary, "defaultconfig"], check=True, capture_output=True, text=True).stdout)
+        server = config["server"]
+        server["name"] = "irc.fadim.test"
+        server["listeners"] = {
+            f"127.0.0.1:{self.port}": None,
+            f"127.0.0.1:{self.tls_port}": {"tls": {"cert": "fullchain.pem", "key": "privkey.pem"}},
+        }
+        server["motd"] = "ergo.motd"
+        server["ip-cloaking"]["enabled"] = False
+        server["lookup-hostnames"] = False
+        server.pop("sts", None)
+        config["network"]["name"] = "FadimTest"
+        config["fakelag"]["enabled"] = False
+        config["languages"]["enabled"] = False
+        config["datastore"]["path"] = "ircd.db"
+        config["logging"] = [{"method": "file", "filename": "ergo.log", "type": "* -userinput -useroutput", "level": "info"}]
+        (self.dir / "ergo.motd").write_text("Fadim test server\n")
+        (self.dir / "ircd.yaml").write_text(yaml.safe_dump(config))
+        subprocess.run([self.binary, "mkcerts", "--conf", "ircd.yaml", "--quiet"], cwd=self.dir, check=True, capture_output=True)
+        subprocess.run([self.binary, "initdb", "--conf", "ircd.yaml", "--quiet"], cwd=self.dir, check=True)
+        self.proc = subprocess.Popen([self.binary, "run", "--conf", "ircd.yaml"], cwd=self.dir,
+                                     stdout=subprocess.DEVNULL, stderr=(self.dir / "stderr.log").open("w"))
+        wait_for_port(self.port)
+        wait_for_port(self.tls_port)
+
+    def stop(self) -> None:
+        if self.proc:
+            self.proc.terminate()
+            self.proc.wait(10)
+
+
+class Soju:
+    def __init__(self, work: Path, upstream_port: int):
+        self.binary = find_tool("soju")
+        self.db_tool = find_tool("sojudb")
+        self.dir = work / "soju"
+        self.port = free_port()
+        self.upstream_port = upstream_port
+        self.proc: subprocess.Popen | None = None
+
+    def start(self, user: str, password: str) -> None:
+        self.dir.mkdir(parents=True)
+        config = self.dir / "config"
+        config.write_text(
+            f"listen irc+insecure://127.0.0.1:{self.port}\n"
+            f"hostname bnc.fadim.test\n"
+            f"db sqlite3 {self.dir / 'soju.db'}\n"
+            f"message-store db\n"
+        )
+        subprocess.run([self.db_tool, "-config", str(config), "create-user", user, "-password", password, "-admin"],
+                       check=True, capture_output=True, text=True)
+        self.proc = subprocess.Popen([self.binary, "-config", str(config)], cwd=self.dir,
+                                     stdout=subprocess.DEVNULL, stderr=(self.dir / "soju.log").open("w"))
+        wait_for_port(self.port)
+
+    def stop(self) -> None:
+        if self.proc:
+            self.proc.terminate()
+            self.proc.wait(10)
+
+
+# ---------------------------------------------------------------------------------------------
+# Running Fadim
+
+
+class App:
+    """Fadim with a probe script, started in the background so the peer can act meanwhile."""
+
+    def __init__(self, app: Path, probe: Path, out: Path, script: str, limit: int = 120):
+        self.out = out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        self.script_path = out.parent / f"{out.name}.probe"
+        self.script_path.write_text(script)
+        self.proc = subprocess.Popen([str(RUN_UI), str(app), str(probe), str(self.script_path), str(out), str(limit)],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def finish(self) -> tuple[int, str]:
+        output, _ = self.proc.communicate()
+        return self.proc.returncode, output
+
+
+def probe_script(*lines: str) -> str:
+    return "\n".join(["wait 1", "debug-log", *lines, "quit", ""])
+
+
+# ---------------------------------------------------------------------------------------------
+# Scenarios. Each returns a list of failure messages from the peer's side; the app's side is
+# judged by the probe's own exit status.
+
+
+def scenario_channel(ctx) -> list[str]:
+    """Join, topic, names, messages both ways (formatting, Arabic, actions), private messages,
+    modes, join/part/quit lines, a mention, and a nick change."""
+    ergo = ctx.ergo()
+    peer = ctx.peer("peer", ergo.port)
+    peer.send("JOIN #fadim")
+    peer.expect(lambda l: " 366 peer #fadim " in l, "NAMES end")
+    peer.send("TOPIC #fadim :Fadim test topic")
+    peer.expect(lambda l: " TOPIC #fadim " in l, "topic set")
+
+    app = ctx.app(probe_script(
+        f"irc-account fadimuser 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #fadim",
+        "wait-participant #fadim 20 peer",
+        "expect-topic #fadim Fadim test topic",
+        "wait-text #fadim 20 hello from peer",
+        "wait-text #fadim 20 bold and red text",
+        "wait-text #fadim 20 are you there?",
+        "irc-type #fadim hello from fadim",
+        "irc-type #fadim مرحبا بالعالم — نص عربي",
+        "irc-type #fadim /me waves",
+        "wait-text peer 20 private hello",
+        "wait-text #fadim 20 peer2 (~u@127.0.0.1) joined #fadim",
+        "wait-participant #fadim 20 peer2",
+        "signal peer2-seen",
+        "wait-text #fadim 20 peer2 quit",
+        "expect-no-participant #fadim peer2",
+        "wait-text #fadim 20 sets mode +o fadimuser",
+        "expect-flag #fadim fadimuser op",
+        "irc-type #fadim /topic Topic from Fadim",
+        "wait-text #fadim 20 Topic from Fadim",
+        "irc-type #fadim /nick fadimnew",
+        "wait-text #fadim 20 You are now known as fadimnew",
+        "wait-text #fadim 20 after the nick change",
+        "save-text #fadim channel.txt",
+        "snapshot channel",
+        "events",
+        "irc-disconnect",
+        "wait-offline 10",
+    ))
+
+    failures: list[str] = []
+    try:
+        peer.expect(lambda l: "JOIN #fadim" in l and l.startswith(":fadimuser!"), "Fadim joining")
+        peer.send("PRIVMSG #fadim :hello from peer")
+        peer.send("PRIVMSG #fadim :\x02bold\x02 and \x0304red\x03 text")
+        peer.send("PRIVMSG #fadim :fadimuser: are you there?")
+        peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG #fadim :hello from fadim"), "plain message")
+        peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG #fadim :مرحبا بالعالم — نص عربي"), "Arabic message, unchanged")
+        peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG #fadim :\x01ACTION waves\x01"), "/me as CTCP ACTION")
+        peer.send("PRIVMSG fadimuser :private hello")
+
+        other = ctx.peer("peer2", ergo.port)
+        other.send("JOIN #fadim")
+        other.expect(lambda l: " 366 peer2 #fadim " in l, "peer2 joined")
+        ctx.wait_signal("peer2-seen", 30)
+        other.send("QUIT :peer2 leaving")
+        other.sock.close()
+
+        peer.send("MODE #fadim +o fadimuser")
+        peer.expect(lambda l: l.startswith(":fadimuser!") and "TOPIC #fadim :Topic from Fadim" in l, "topic from Fadim")
+        peer.expect(lambda l: l.startswith(":fadimuser!") and " NICK " in l and "fadimnew" in l, "nick change")
+        peer.send("PRIVMSG #fadim :after the nick change")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    return failures
+
+
+def scenario_tls_trust(ctx) -> list[str]:
+    """A self-signed certificate is refused until the user trusts it; then it is pinned."""
+    ergo = ctx.ergo()
+    app = ctx.app(probe_script(
+        f"irc-account fadimtls 127.0.0.1 {ergo.tls_port}",
+        "irc-pref IRC:Use SSL=@bool:1",
+        "irc-connect",
+        "expect-alert 20 can't verify the identity",
+        "snapshot trust-alert",
+        "alert-button Don't Connect",
+        "wait 2",
+        "wait-offline 5",
+        "irc-connect",
+        "expect-alert 20 can't verify the identity",
+        "alert-button Trust and Connect",
+        "wait-online 20",
+        "irc-disconnect",
+        "wait-offline 10",
+        "irc-connect",
+        "wait-online 20",
+        "irc-disconnect",
+        "wait-offline 10",
+    ), limit=150)
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    failures = []
+    log = (ergo.dir / "ergo.log").read_text(errors="replace") if (ergo.dir / "ergo.log").exists() else ""
+    if "fadimtls" not in log and status == 0:
+        # The log only records the nick at info level for some versions; the probe's checks stand.
+        pass
+    return failures
+
+
+def scenario_sasl(ctx) -> list[str]:
+    """SASL PLAIN against a registered account; the peer confirms the login with WHOIS."""
+    ergo = ctx.ergo()
+    owner = ctx.peer("fadimsasl", ergo.port)
+    owner.send("PRIVMSG NickServ :REGISTER test-password-1")
+    owner.expect(lambda l: "NickServ" in l and ("registered" in l.lower() or "created" in l.lower()), "account registration")
+    owner.close()
+    time.sleep(1)
+
+    app = ctx.app(probe_script(
+        f"irc-account fadimsasl 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-pref IRC:Authentication=@int:2",
+        "irc-password test-password-1",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #sasl",
+        "wait-participant #sasl 20 checker",
+        "wait 2",
+        "irc-disconnect",
+        "wait-offline 10",
+    ))
+    failures = []
+    try:
+        checker = ctx.peer("checker", ergo.port)
+        checker.send("JOIN #sasl")
+        checker.expect(lambda l: l.startswith(":fadimsasl!") and "JOIN" in l, "fadimsasl joining")
+        checker.send("WHOIS fadimsasl")
+        checker.expect(lambda l: " 330 checker fadimsasl fadimsasl " in l, "fadimsasl logged in to its account (330)", timeout=10)
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    return failures
+
+
+def scenario_bouncer(ctx) -> list[str]:
+    """Through soju: messages missed while disconnected are replayed once, in order, without alerts."""
+    ergo = ctx.ergo()
+    soju = ctx.soju(ergo.port, "fadim", "bouncer-pass-1")
+    peer = ctx.peer("peer", ergo.port)
+    peer.send("JOIN #bnc")
+    peer.expect(lambda l: " 366 peer #bnc " in l, "NAMES end")
+
+    app = ctx.app(probe_script(
+        f"irc-account fadim 127.0.0.1 {soju.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-pref IRC:Authentication=@int:2",
+        "irc-password bouncer-pass-1",
+        "irc-connect",
+        "wait-online 20",
+        "irc-query BouncerServ",
+        f"irc-type BouncerServ network create -addr irc+insecure://127.0.0.1:{ergo.port} -nick fadimbnc -name test",
+        "wait-text BouncerServ 20 created network",
+        "irc-disconnect",
+        "wait-offline 10",
+        "irc-pref IRC:SASL Username=fadim/test",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #bnc",
+        "wait-participant #bnc 20 peer",
+        "wait-text #bnc 20 live message one",
+        "irc-disconnect",
+        "wait-offline 10",
+        "signal offline",
+        "wait-file 30 missed-sent",
+        "reset-events",
+        "irc-connect",
+        "wait-online 20",
+        "wait-text #bnc 30 missed message two",
+        "wait 3",
+        "expect-count #bnc 1 live message one",
+        "expect-count #bnc 1 missed message one",
+        "expect-count #bnc 1 missed message two",
+        "save-text #bnc bouncer.txt",
+        "events",
+        "expect-events Content_MessageReceivedGroup 0",
+        "expect-events Content_MessageReceivedBackgroundGroup 0",
+        "signal replayed",
+        "wait-text #bnc 20 live message after replay",
+        "events",
+        "irc-disconnect",
+        "wait-offline 10",
+    ), limit=200)
+    failures = []
+    try:
+        peer.expect(lambda l: l.startswith(":fadimbnc!") and "JOIN #bnc" in l, "the bouncer joining", timeout=90)
+        peer.send("PRIVMSG #bnc :live message one")
+        ctx.wait_signal("offline", 60)
+        peer.send("PRIVMSG #bnc :missed message one")
+        peer.send("PRIVMSG #bnc :missed message two")
+        time.sleep(1)
+        ctx.go("missed-sent")
+        ctx.wait_signal("replayed", 60)
+        peer.send("PRIVMSG #bnc :live message after replay")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    return failures
+
+
+SCENARIOS = {
+    "channel": (scenario_channel, ["ergo"]),
+    "tls-trust": (scenario_tls_trust, ["ergo"]),
+    "sasl": (scenario_sasl, ["ergo"]),
+    "bouncer": (scenario_bouncer, ["ergo", "soju", "sojudb"]),
+}
+
+
+class Context:
+    def __init__(self, name: str, app: Path, probe: Path, out: Path):
+        self.name = name
+        self.app_path = app
+        self.probe = probe
+        self.out = out
+        self.work = Path(tempfile.mkdtemp(prefix=f"fadim-{name}-"))
+        self.servers: list = []
+        self.peers: list[Peer] = []
+        self.app_status: int | None = None
+        self.app_output = ""
+
+    def ergo(self) -> Ergo:
+        server = Ergo(self.work)
+        server.start()
+        self.servers.append(server)
+        return server
+
+    def soju(self, upstream: int, user: str, password: str) -> Soju:
+        server = Soju(self.work, upstream)
+        server.start(user, password)
+        self.servers.append(server)
+        return server
+
+    def peer(self, nick: str, port: int, password: str | None = None) -> Peer:
+        peer = Peer(nick, port, self.out / f"peer-{nick}.log", password)
+        self.peers.append(peer)
+        return peer
+
+    def app(self, script: str, limit: int = 120) -> App:
+        return App(self.app_path, self.probe, self.out / "app", script, limit)
+
+    def wait_signal(self, name: str, timeout: float) -> None:
+        path = self.out / "app" / f"signal-{name}"
+        deadline = time.time() + timeout
+        while not path.exists():
+            if time.time() > deadline:
+                raise Failure(f"the app never signalled {name}")
+            time.sleep(0.2)
+
+    def go(self, name: str) -> None:
+        (self.out / "app" / f"go-{name}").write_bytes(b"")
+
+    def record_app(self, status: int, output: str) -> None:
+        self.app_status = status
+        self.app_output = output
+
+    def close(self) -> None:
+        for peer in self.peers:
+            peer.close()
+        for server in self.servers:
+            server.stop()
+            for log in server.dir.glob("*.log"):
+                shutil.copy(log, self.out / f"{server.dir.name}-{log.name}")
+        shutil.rmtree(self.work, ignore_errors=True)
+
+
+def main() -> int:
+    if len(sys.argv) < 4:
+        print(__doc__)
+        return 2
+    app, probe, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
+    names = sys.argv[4:] or list(SCENARIOS)
+    out.mkdir(parents=True, exist_ok=True)
+    results = []
+    for name in names:
+        run, tools = SCENARIOS[name]
+        missing = [tool for tool in tools if not find_tool(tool)]
+        if missing:
+            results.append((name, "SKIP", f"not installed: {', '.join(missing)}"))
+            continue
+        scenario_out = out / name
+        shutil.rmtree(scenario_out, ignore_errors=True)
+        scenario_out.mkdir(parents=True)
+        ctx = Context(name, app, probe, scenario_out)
+        started = time.time()
+        try:
+            failures = run(ctx)
+        except Exception as error:  # a broken setup is a failure, with its reason
+            failures = [f"{type(error).__name__}: {error}"]
+        finally:
+            ctx.close()
+        if ctx.app_status not in (0, None):
+            failures.append(f"app probe exited {ctx.app_status}")
+        report = ctx.app_output.strip().splitlines()
+        failures += [line for line in report if line.startswith("FAIL") or line.startswith("timeout")]
+        verdict = "PASS" if not failures else "FAIL"
+        results.append((name, verdict, f"{time.time() - started:.1f}s"))
+        (scenario_out / "result.txt").write_text("\n".join([verdict, *failures, "", *report]) + "\n")
+        for failure in failures:
+            print(f"  {name}: {failure}")
+    for name, verdict, detail in results:
+        print(f"{verdict:4} {name} ({detail})")
+    return 0 if all(verdict != "FAIL" for _, verdict, _ in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

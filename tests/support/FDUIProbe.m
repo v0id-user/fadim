@@ -1,0 +1,529 @@
+/*
+ * FDUIProbe: a test-only library injected into Fadim.app with DYLD_INSERT_LIBRARIES.
+ *
+ * It runs a small script against the live app and writes what it sees to a folder,
+ * so UI checks need no Screen Recording or Accessibility permission: the app renders
+ * its own windows into PNG files.
+ *
+ *   FADIM_PROBE_SCRIPT  path of the script (one command per line, # for comments)
+ *   FADIM_PROBE_OUT     folder for snapshots and the report
+ *
+ * Commands:
+ *   wait <seconds>            let the run loop spin
+ *   snapshot <name>           every visible window → <name>-<n>.png
+ *   windows                   append visible windows and their frames to report.txt
+ *   menu <A>/<B>/<C>          perform the menu item found by its titles
+ *   expect-window <title>     fail unless a visible window has this title
+ *   expect-menu <A>/<B>       fail unless the menu item exists
+ *   expect-no-menu <A>/<B>    fail if the menu item exists
+ *   close-key                 close the key window
+ *   quit                      terminate the app; the exit status is 0 only if nothing failed
+ *
+ * IRC commands (they drive the app's own objects, as a user's clicks would reach them):
+ *   debug-log                         write Fadim's debug log under the test home's Library/Logs
+ *   irc-account <nick> <host> <port>  create an IRC account and keep it for the commands below
+ *   irc-pref <key>=<value>            set an account preference; "@int:5", "@bool:1" or a string
+ *   irc-password <password>           give the account a password for this run only (no Keychain)
+ *   irc-connect / irc-disconnect      bring the account online or offline
+ *   wait-online <s> / wait-offline <s>
+ *   irc-join <#channel>               open the channel the way Join Chat does
+ *   irc-query <nick>                  open a private chat
+ *   irc-type <chat> <text>            type into the chat's message field and press Return
+ *   select <chat>                     make the chat active
+ *   wait-text <chat> <s> <text>       wait until the message view shows the text
+ *   expect-no-text <chat> <text>      fail if the message view shows the text
+ *   expect-count <chat> <n> <text>    fail unless the text appears exactly n times
+ *   wait-participant <chat> <s> <nick>, expect-no-participant <chat> <nick>
+ *   expect-topic <chat> <text>        fail unless the chat's topic contains the text
+ *   expect-unread <chat> <n>          fail unless the chat has n unviewed messages
+ *   expect-flag <chat> <nick> <op|voice|none>
+ *   save-text <chat> <file>           write the message view's text to the out folder
+ *   events                            report the contact-alert events generated so far
+ *   reset-events
+ *   expect-events <eventID> <n>       fail unless the event was generated n times
+ *   scroll <chat> <top|bottom|up N>   scroll the message view
+ *   expect-at-bottom <chat> / expect-not-at-bottom <chat>
+ *   expect-alert <s> <text>           wait for a modal alert whose message contains the text
+ *   alert-button <title>              press a button of the open modal alert
+ *   signal <name>                     create <out>/signal-<name> for the test driver
+ *   wait-file <s> <name>              wait for the test driver to create <out>/go-<name>
+ *
+ * This file is never linked into Fadim.app.
+ */
+
+#import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
+#import <dlfcn.h>
+#import <objc/runtime.h>
+
+/// The Adium objects the probe talks to, declared here so the probe needs none of their headers.
+@interface NSObject (FDProbeAdium)
+- (id)accountController;
+- (id)chatController;
+- (id)interfaceController;
+- (id)contactAlertsController;
+- (id)firstServiceWithServiceID:(NSString *)serviceID;
+- (id)createAccountWithService:(id)service UID:(NSString *)uid;
+- (void)addAccount:(id)account;
+- (void)setPreference:(id)value forKey:(NSString *)key group:(NSString *)group;
+- (void)setPasswordTemporarily:(NSString *)password;
+- (void)setShouldBeOnline:(BOOL)online;
+- (BOOL)online;
+- (id)chatWithName:(NSString *)name identifier:(id)identifier onAccount:(id)account chatCreationInfo:(NSDictionary *)info;
+- (id)chatWithContact:(id)contact;
+- (id)contactWithUID:(NSString *)uid;
+- (NSSet *)openChats;
+- (id)chatContainer;
+- (id)messageViewController;
+- (id)messageDisplayController;
+- (id)messageView;
+- (NSTextView *)textEntryView;
+- (void)sendMessage:(id)sender;
+- (void)setActiveChat:(id)chat;
+- (id)openChat:(id)chat;
+- (NSArray *)containedObjects;
+- (NSString *)UID;
+- (id)valueForProperty:(NSString *)key;
+- (void)setEnabled:(BOOL)enabled;
+- (id)preferenceController;
+- (NSUInteger)unviewedContentCount;
+- (NSInteger)flagsForContact:(id)contact;
+- (id)account;
+- (id)listObject;
+- (BOOL)isGroupChat;
+- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script;
+@end
+
+static NSString *gOut;
+static NSMutableArray<NSString *> *gLines;
+static NSUInteger gFailures;
+
+static void FDReport(NSString *line)
+{
+	NSString *path = [gOut stringByAppendingPathComponent:@"report.txt"];
+	NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+	if (!fh) {
+		[[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
+		fh = [NSFileHandle fileHandleForWritingAtPath:path];
+	}
+	[fh seekToEndOfFile];
+	[fh writeData:[[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
+	[fh closeFile];
+}
+
+static void FDFail(NSString *line)
+{
+	gFailures++;
+	FDReport([@"FAIL " stringByAppendingString:line]);
+}
+
+static NSArray<NSWindow *> *FDVisibleWindows(void)
+{
+	NSMutableArray *windows = [NSMutableArray array];
+	for (NSWindow *window in [NSApp orderedWindows]) {
+		if (window.isVisible && window.frame.size.width > 1 && window.frame.size.height > 1)
+			[windows addObject:window];
+	}
+	return windows;
+}
+
+static NSMenuItem *FDMenuItem(NSString *path)
+{
+	NSMenu *menu = [NSApp mainMenu];
+	NSMenuItem *item = nil;
+	for (NSString *title in [path componentsSeparatedByString:@"/"]) {
+		if (!menu) return nil;
+		[menu update];
+		item = nil;
+		for (NSMenuItem *candidate in menu.itemArray) {
+			if ([candidate.title isEqualToString:title]) { item = candidate; break; }
+		}
+		if (!item) return nil;
+		menu = item.submenu;
+	}
+	return item;
+}
+
+static void FDSnapshot(NSString *name)
+{
+	NSUInteger index = 0;
+	for (NSWindow *window in FDVisibleWindows()) {
+		NSView *view = window.contentView.superview ?: window.contentView;
+		NSRect bounds = view.bounds;
+		NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:bounds];
+		if (!rep) continue;
+		[view cacheDisplayInRect:bounds toBitmapImageRep:rep];
+		NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+		NSString *file = [NSString stringWithFormat:@"%@-%lu.png", name, (unsigned long)index++];
+		[png writeToFile:[gOut stringByAppendingPathComponent:file] atomically:YES];
+		FDReport([NSString stringWithFormat:@"snapshot %@ \"%@\" %@", file, window.title, NSStringFromRect(window.frame)]);
+	}
+}
+
+
+static id gAccount;
+static NSCountedSet<NSString *> *gEvents;
+static id (*gOriginalGenerateEvent)(id, SEL, NSString *, id, id, NSSet *);
+
+static id FDAdium(void)
+{
+	id __unsafe_unretained *slot = (id __unsafe_unretained *)dlsym(RTLD_DEFAULT, "adium");
+	return slot ? *slot : nil;
+}
+
+static id FDProbeGenerateEvent(id self, SEL _cmd, NSString *eventID, id listObject, id userInfo, NSSet *performed)
+{
+	if (eventID) [gEvents addObject:eventID];
+	return gOriginalGenerateEvent(self, _cmd, eventID, listObject, userInfo, performed);
+}
+
+static void FDCountEvents(void)
+{
+	if (gEvents) return;
+	gEvents = [NSCountedSet set];
+	Class cls = [[FDAdium() contactAlertsController] class];
+	Method method = class_getInstanceMethod(cls, @selector(generateEvent:forListObject:userInfo:previouslyPerformedActionIDs:));
+	if (method) gOriginalGenerateEvent = (void *)method_setImplementation(method, (IMP)FDProbeGenerateEvent);
+}
+
+/// An open chat by channel name, nick or display name.
+static id FDChat(NSString *name)
+{
+	for (id chat in [[FDAdium() chatController] openChats]) {
+		NSArray *names = @[[chat valueForKey:@"name"] ?: @"", [chat valueForKey:@"displayName"] ?: @"", [[chat listObject] UID] ?: @""];
+		for (NSString *candidate in names) {
+			if ([candidate caseInsensitiveCompare:name] == NSOrderedSame) return chat;
+		}
+	}
+	return nil;
+}
+
+static id FDWebView(id chat)
+{
+	return [[[[chat chatContainer] messageViewController] messageDisplayController] messageView];
+}
+
+static NSString *FDJS(id chat, NSString *script)
+{
+	id webView = FDWebView(chat);
+	return webView ? [webView stringByEvaluatingJavaScriptFromString:script] : nil;
+}
+
+static NSString *FDChatText(id chat)
+{
+	// Message styles keep runs of spaces with no-break spaces; tests match ordinary ones.
+	NSString *text = FDJS(chat, @"document.body ? document.body.innerText : ''") ?: @"";
+	return [text stringByReplacingOccurrencesOfString:@"\u00a0" withString:@" "];
+}
+
+static NSUInteger FDCount(NSString *text, NSString *needle)
+{
+	NSUInteger count = 0;
+	NSRange range = NSMakeRange(0, text.length);
+	while (needle.length) {
+		NSRange found = [text rangeOfString:needle options:0 range:range];
+		if (found.location == NSNotFound) break;
+		count++;
+		range = NSMakeRange(NSMaxRange(found), text.length - NSMaxRange(found));
+	}
+	return count;
+}
+
+static BOOL FDHasParticipant(id chat, NSString *nick)
+{
+	for (id contact in [chat containedObjects]) {
+		if ([[contact UID] caseInsensitiveCompare:nick] == NSOrderedSame) return YES;
+	}
+	return NO;
+}
+
+static id FDParticipant(id chat, NSString *nick)
+{
+	for (id contact in [chat containedObjects]) {
+		if ([[contact UID] caseInsensitiveCompare:nick] == NSOrderedSame) return contact;
+	}
+	return nil;
+}
+
+/// Split "a b rest of line" into count words and the rest.
+static NSArray<NSString *> *FDWords(NSString *argument, NSUInteger count)
+{
+	NSMutableArray *words = [NSMutableArray array];
+	NSString *rest = argument;
+	for (NSUInteger index = 0; index < count; index++) {
+		NSRange space = [rest rangeOfString:@" "];
+		if (space.location == NSNotFound) { [words addObject:rest]; rest = @""; continue; }
+		[words addObject:[rest substringToIndex:space.location]];
+		rest = [rest substringFromIndex:space.location + 1];
+	}
+	[words addObject:rest];
+	return words;
+}
+
+static id FDPrefValue(NSString *value)
+{
+	if ([value hasPrefix:@"@int:"]) return @([[value substringFromIndex:5] integerValue]);
+	if ([value hasPrefix:@"@bool:"]) return @([[value substringFromIndex:6] boolValue]);
+	return value;
+}
+
+static NSWindow *FDAlertWindow(void)
+{
+	NSWindow *modal = [NSApp modalWindow];
+	if (modal) return modal;
+	for (NSWindow *window in [NSApp windows]) {
+		if (window.isVisible && [NSStringFromClass(window.class) containsString:@"Alert"]) return window;
+	}
+	return nil;
+}
+
+static NSString *FDWindowText(NSView *view)
+{
+	NSMutableString *text = [NSMutableString string];
+	if ([view isKindOfClass:[NSTextField class]]) [text appendFormat:@"%@\n", [(NSTextField *)view stringValue]];
+	for (NSView *subview in view.subviews) [text appendString:FDWindowText(subview)];
+	return text;
+}
+
+static NSButton *FDButton(NSView *view, NSString *title)
+{
+	if ([view isKindOfClass:[NSButton class]] && [[(NSButton *)view title] isEqualToString:title]) return (NSButton *)view;
+	for (NSView *subview in view.subviews) {
+		NSButton *button = FDButton(subview, title);
+		if (button) return button;
+	}
+	return nil;
+}
+
+static void FDRunNext(void);
+
+/// Check a condition every tenth of a second until it holds or the time runs out.
+static void FDPoll(NSTimeInterval timeout, NSString *description, BOOL (^condition)(void))
+{
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+	__block CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent(), 0.1, 0, 0, ^(CFRunLoopTimerRef t) {
+		BOOL done = condition();
+		if (!done && [deadline timeIntervalSinceNow] > 0) return;
+		CFRunLoopTimerInvalidate(timer);
+		CFRelease(timer);
+		if (!done) FDFail([@"timed out waiting for " stringByAppendingString:description]);
+		FDRunNext();
+	});
+	CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+}
+
+/// Run an IRC command. Returns NO when the command finishes later by itself (a wait).
+static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
+{
+	*handled = YES;
+	id adium = FDAdium();
+	if ([command isEqualToString:@"irc-account"]) {
+		NSArray *w = FDWords(argument, 2);
+		id service = [[adium accountController] firstServiceWithServiceID:@"IRC"];
+		gAccount = [[adium accountController] createAccountWithService:service UID:w[0]];
+		[gAccount setPreference:w[1] forKey:@"Connect Host" group:@"Account Status"];
+		[gAccount setPreference:@([w[2] integerValue]) forKey:@"Connect Port" group:@"Account Status"];
+		[[adium accountController] addAccount:gAccount];
+		[gAccount setEnabled:YES];
+		if (!gAccount) FDFail(@"could not create an IRC account");
+	} else if ([command isEqualToString:@"debug-log"]) {
+		BOOL *enabled = (BOOL *)dlsym(RTLD_DEFAULT, "AIDebugLoggingEnabled");
+		if (enabled) *enabled = YES;
+		[[adium preferenceController] setPreference:@YES forKey:@"Write Debug Log" group:@"Debug Group"];
+	} else if ([command isEqualToString:@"irc-pref"]) {
+		NSRange equals = [argument rangeOfString:@"=" options:NSBackwardsSearch];
+		if (equals.location == NSNotFound) { FDFail([@"irc-pref needs key=value: " stringByAppendingString:argument]); return YES; }
+		[gAccount setPreference:FDPrefValue([argument substringFromIndex:NSMaxRange(equals)])
+		                 forKey:[argument substringToIndex:equals.location] group:@"Account Status"];
+	} else if ([command isEqualToString:@"irc-password"]) {
+		[gAccount setPasswordTemporarily:argument];
+	} else if ([command isEqualToString:@"irc-connect"]) {
+		FDCountEvents();
+		[gAccount setShouldBeOnline:YES];
+	} else if ([command isEqualToString:@"irc-disconnect"]) {
+		[gAccount setShouldBeOnline:NO];
+	} else if ([command isEqualToString:@"wait-online"] || [command isEqualToString:@"wait-offline"]) {
+		BOOL wanted = [command isEqualToString:@"wait-online"];
+		FDPoll(argument.doubleValue, command, ^BOOL{ return [gAccount online] == wanted; });
+		return NO;
+	} else if ([command isEqualToString:@"irc-join"]) {
+		[[adium chatController] chatWithName:argument identifier:nil onAccount:gAccount chatCreationInfo:@{@"channel": argument}];
+	} else if ([command isEqualToString:@"irc-query"]) {
+		id chat = [[adium chatController] chatWithContact:[gAccount contactWithUID:argument]];
+		[[adium interfaceController] openChat:chat];
+	} else if ([command isEqualToString:@"irc-type"]) {
+		NSArray *w = FDWords(argument, 1);
+		id chat = FDChat(w[0]);
+		id controller = [[chat chatContainer] messageViewController];
+		NSTextView *entry = [controller textEntryView];
+		if (!entry) { FDFail([@"no message field for " stringByAppendingString:w[0]]); return YES; }
+		[[adium interfaceController] setActiveChat:chat];
+		[entry setString:w[1]];
+		[controller sendMessage:nil];
+	} else if ([command isEqualToString:@"select"]) {
+		id chat = FDChat(argument);
+		if (chat) [[adium interfaceController] setActiveChat:chat];
+		else FDFail([@"no chat " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"wait-text"]) {
+		NSArray *w = FDWords(argument, 2);
+		NSString *name = w[0], *text = w[2];
+		FDPoll([w[1] doubleValue], [NSString stringWithFormat:@"\"%@\" in %@", text, name], ^BOOL{
+			id chat = FDChat(name);
+			return chat && [FDChatText(chat) containsString:text];
+		});
+		return NO;
+	} else if ([command isEqualToString:@"expect-no-text"]) {
+		NSArray *w = FDWords(argument, 1);
+		if ([FDChatText(FDChat(w[0])) containsString:w[1]]) FDFail([NSString stringWithFormat:@"%@ shows \"%@\"", w[0], w[1]]);
+	} else if ([command isEqualToString:@"expect-count"]) {
+		NSArray *w = FDWords(argument, 2);
+		NSUInteger count = FDCount(FDChatText(FDChat(w[0])), w[2]);
+		if (count != (NSUInteger)[w[1] integerValue]) FDFail([NSString stringWithFormat:@"%@ shows \"%@\" %lu times, expected %@", w[0], w[2], (unsigned long)count, w[1]]);
+	} else if ([command isEqualToString:@"wait-participant"]) {
+		NSArray *w = FDWords(argument, 2);
+		NSString *name = w[0], *nick = w[2];
+		FDPoll([w[1] doubleValue], [NSString stringWithFormat:@"%@ in %@", nick, name], ^BOOL{ return FDHasParticipant(FDChat(name), nick); });
+		return NO;
+	} else if ([command isEqualToString:@"expect-no-participant"]) {
+		NSArray *w = FDWords(argument, 1);
+		if (FDHasParticipant(FDChat(w[0]), w[1])) FDFail([NSString stringWithFormat:@"%@ still lists %@", w[0], w[1]]);
+	} else if ([command isEqualToString:@"expect-topic"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *topic = [FDChat(w[0]) valueForProperty:@"topic"] ?: @"";
+		if (![topic containsString:w[1]]) FDFail([NSString stringWithFormat:@"topic of %@ is \"%@\"", w[0], topic]);
+	} else if ([command isEqualToString:@"expect-unread"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSUInteger count = [FDChat(w[0]) unviewedContentCount];
+		if (count != (NSUInteger)[w[1] integerValue]) FDFail([NSString stringWithFormat:@"%@ has %lu unread, expected %@", w[0], (unsigned long)count, w[1]]);
+	} else if ([command isEqualToString:@"expect-flag"]) {
+		NSArray *w = FDWords(argument, 2);
+		id chat = FDChat(w[0]);
+		NSInteger flags = [chat flagsForContact:FDParticipant(chat, w[1])];
+		BOOL ok = [w[2] isEqualToString:@"op"] ? (flags & 0x4) != 0 : [w[2] isEqualToString:@"voice"] ? (flags & 0x1) != 0 : flags == 0;
+		if (!ok) FDFail([NSString stringWithFormat:@"%@ in %@ has flags %ld, expected %@", w[1], w[0], (long)flags, w[2]]);
+	} else if ([command isEqualToString:@"save-text"]) {
+		NSArray *w = FDWords(argument, 1);
+		[FDChatText(FDChat(w[0])) writeToFile:[gOut stringByAppendingPathComponent:w[1]] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+	} else if ([command isEqualToString:@"events"]) {
+		for (NSString *eventID in gEvents) FDReport([NSString stringWithFormat:@"event %@ x%lu", eventID, (unsigned long)[gEvents countForObject:eventID]]);
+	} else if ([command isEqualToString:@"reset-events"]) {
+		FDCountEvents();
+		[gEvents removeAllObjects];
+	} else if ([command isEqualToString:@"expect-events"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSUInteger count = [gEvents countForObject:w[0]];
+		if (count != (NSUInteger)[w[1] integerValue]) FDFail([NSString stringWithFormat:@"event %@ generated %lu times, expected %@", w[0], (unsigned long)count, w[1]]);
+	} else if ([command isEqualToString:@"scroll"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *how = w[1];
+		NSString *script = [how isEqualToString:@"top"] ? @"window.scrollTo(0, 0)" :
+		                   [how isEqualToString:@"bottom"] ? @"window.scrollTo(0, document.body.scrollHeight)" :
+		                   [NSString stringWithFormat:@"window.scrollBy(0, -%ld)", (long)[[how substringFromIndex:3] integerValue]];
+		FDJS(FDChat(w[0]), script);
+	} else if ([command isEqualToString:@"expect-at-bottom"] || [command isEqualToString:@"expect-not-at-bottom"]) {
+		NSString *state = FDJS(FDChat(argument), @"(window.innerHeight + window.scrollY >= document.body.scrollHeight - 4) ? 'bottom' : ('at ' + window.scrollY + ' of ' + document.body.scrollHeight)");
+		BOOL atBottom = [state isEqualToString:@"bottom"];
+		if (atBottom != [command isEqualToString:@"expect-at-bottom"]) FDFail([NSString stringWithFormat:@"%@: %@ is %@", command, argument, state]);
+		else FDReport([NSString stringWithFormat:@"scroll %@ %@", argument, state]);
+	} else if ([command isEqualToString:@"expect-alert"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *text = w[1];
+		FDPoll([w[0] doubleValue], [@"alert " stringByAppendingString:text], ^BOOL{
+			NSWindow *window = FDAlertWindow();
+			return window && [FDWindowText(window.contentView) containsString:text];
+		});
+		return NO;
+	} else if ([command isEqualToString:@"signal"]) {
+		[[NSData data] writeToFile:[gOut stringByAppendingPathComponent:[@"signal-" stringByAppendingString:argument]] atomically:YES];
+	} else if ([command isEqualToString:@"wait-file"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *path = [gOut stringByAppendingPathComponent:[@"go-" stringByAppendingString:w[1]]];
+		FDPoll([w[0] doubleValue], path.lastPathComponent, ^BOOL{ return [[NSFileManager defaultManager] fileExistsAtPath:path]; });
+		return NO;
+	} else if ([command isEqualToString:@"alert-button"]) {
+		NSWindow *window = FDAlertWindow();
+		NSButton *button = window ? FDButton(window.contentView, argument) : nil;
+		if (button) [button performClick:nil];
+		else FDFail([@"no alert button " stringByAppendingString:argument]);
+	} else {
+		*handled = NO;
+	}
+	return YES;
+}
+
+static void FDRunLine(NSString *line)
+{
+	NSRange space = [line rangeOfString:@" "];
+	NSString *command = space.location == NSNotFound ? line : [line substringToIndex:space.location];
+	NSString *argument = space.location == NSNotFound ? @"" : [line substringFromIndex:space.location + 1];
+	FDReport([@"> " stringByAppendingString:line]);
+
+	if ([command isEqualToString:@"wait"]) {
+		CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + argument.doubleValue, 0, 0, 0, ^(CFRunLoopTimerRef t) { FDRunNext(); });
+		CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+		return;
+	} else if ([command isEqualToString:@"snapshot"]) {
+		FDSnapshot(argument);
+	} else if ([command isEqualToString:@"windows"]) {
+		for (NSWindow *window in FDVisibleWindows())
+			FDReport([NSString stringWithFormat:@"window %@ \"%@\" %@", NSStringFromClass(window.class), window.title, NSStringFromRect(window.frame)]);
+	} else if ([command isEqualToString:@"menu"]) {
+		NSMenuItem *item = FDMenuItem(argument);
+		if (!item) {
+			FDFail([@"no menu item " stringByAppendingString:argument]);
+		} else {
+			NSMenu *menu = item.menu;
+			[menu performActionForItemAtIndex:[menu indexOfItem:item]];
+		}
+	} else if ([command isEqualToString:@"expect-window"]) {
+		BOOL found = NO;
+		for (NSWindow *window in FDVisibleWindows()) found |= [window.title isEqualToString:argument];
+		if (!found) FDFail([@"no window titled " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"expect-menu"]) {
+		if (!FDMenuItem(argument)) FDFail([@"missing menu item " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"expect-no-menu"]) {
+		if (FDMenuItem(argument)) FDFail([@"unexpected menu item " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"close-key"]) {
+		[[NSApp keyWindow] performClose:nil];
+	} else if ([command isEqualToString:@"quit"]) {
+		FDReport([NSString stringWithFormat:@"done failures=%lu", (unsigned long)gFailures]);
+		exit(gFailures ? 1 : 0);
+	} else {
+		BOOL handled = NO;
+		BOOL finished = FDRunIRCLine(command, argument, &handled);
+		if (!handled) FDFail([@"unknown command " stringByAppendingString:command]);
+		if (!finished) return;
+	}
+	CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ FDRunNext(); });
+	CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+static void FDRunNext(void)
+{
+	while (gLines.count) {
+		NSString *line = [gLines.firstObject stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+		[gLines removeObjectAtIndex:0];
+		if (line.length == 0 || [line hasPrefix:@"#"]) continue;
+		FDRunLine(line);
+		return;
+	}
+}
+
+__attribute__((constructor))
+static void FDUIProbeStart(void)
+{
+	NSString *script = [[[NSProcessInfo processInfo] environment] objectForKey:@"FADIM_PROBE_SCRIPT"];
+	gOut = [[[NSProcessInfo processInfo] environment] objectForKey:@"FADIM_PROBE_OUT"];
+	if (!script || !gOut) return;
+	[[NSFileManager defaultManager] createDirectoryAtPath:gOut withIntermediateDirectories:YES attributes:nil error:NULL];
+	NSString *text = [NSString stringWithContentsOfFile:script encoding:NSUTF8StringEncoding error:NULL];
+	gLines = [[text componentsSeparatedByString:@"\n"] mutableCopy];
+	FDReport(@"probe loaded");
+	// A timer in the common modes also fires while a modal panel runs, so a launch
+	// that stops in an alert is still reported instead of hanging the test.
+	CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 2, 0, 0, 0, ^(CFRunLoopTimerRef t) {
+		FDReport([NSString stringWithFormat:@"launched modal=%@", [NSApp modalWindow].title ?: @"none"]);
+		FDRunNext();
+	});
+	CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+}
