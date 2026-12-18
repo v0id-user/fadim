@@ -213,11 +213,27 @@
 		}
 
 		//Auto-scroll to bottom.  Use nearBottom to determine if a scrollToBottom is desired.
+		//The view follows new messages only while the reader is at the bottom. Scrolling up by any amount
+		//stops that until they scroll back down; content growing underneath (late images, new messages)
+		//and resizing never count as scrolling up, so they do not stop it.
+		var followingBottom = true;
+		var lastScrollY = 0;
+		window.addEventListener('scroll', function() {
+			var distanceFromBottom = document.body.scrollHeight - (window.scrollY + window.innerHeight);
+			if (distanceFromBottom <= 8) {
+				followingBottom = true;
+			} else if (window.scrollY < lastScrollY) {
+				followingBottom = false;
+			}
+			lastScrollY = window.scrollY;
+		}, {passive: true});
 		function nearBottom() {
-			return ( window.scrollY >= ( document.body.offsetHeight - ( window.innerHeight * 1.2 ) ) );
+			return followingBottom;
 		}
 		function scrollToBottom() {
 			window.scrollTo(0, document.body.scrollHeight);
+			followingBottom = true;
+			lastScrollY = window.scrollY;
 		}
 
 		//Dynamically exchange the active stylesheet
@@ -305,7 +321,7 @@
 		}
 
 		window.onresize = function windowDidResize(){
-			alignChat(true/*nearBottom()*/); //nearBottom buggy with inactive tabs
+			alignChat(nearBottom());
 		}
 
 		function initStyle() {
