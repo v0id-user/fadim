@@ -752,6 +752,11 @@ static NSString	*prefsCategory;
 		_preferencesFolderPath = [[[[[NSBundle mainBundle] infoDictionary] objectForKey:PORTABLE_ADIUM_KEY] stringByExpandingTildeInPath] retain];
 		if (!_preferencesFolderPath)
 			_preferencesFolderPath = [[[[NSHomeDirectory() stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Application Support"] stringByAppendingPathComponent:@"Fadim"] retain];
+
+		// Chat logs, settings and the names of everyone the user talks to live in here: only they may read it.
+		NSDictionary *private = [NSDictionary dictionaryWithObject:[NSNumber numberWithShort:0700] forKey:NSFilePosixPermissions];
+		[[NSFileManager defaultManager] createDirectoryAtPath:_preferencesFolderPath withIntermediateDirectories:YES attributes:private error:NULL];
+		[[NSFileManager defaultManager] setAttributes:private ofItemAtPath:_preferencesFolderPath error:NULL];
 	}
 	
 	return _preferencesFolderPath;

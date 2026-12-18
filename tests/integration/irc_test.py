@@ -358,6 +358,17 @@ def scenario_channel(ctx) -> list[str]:
         failures.append(str(error))
     status, output = app.finish()
     ctx.record_app(status, output)
+
+    # Logs and settings must be private to the user.
+    support = ctx.out / "app" / "home" / "Library" / "Application Support" / "Fadim"
+    if support.stat().st_mode & 0o077:
+        failures.append(f"{support} is readable by others: {oct(support.stat().st_mode & 0o777)}")
+    logs = list((support / "Users" / "Default" / "Logs").rglob("*.xml"))
+    if not logs:
+        failures.append("no chat log was written")
+    for log in logs:
+        if log.stat().st_mode & 0o077:
+            failures.append(f"{log.name} is readable by others: {oct(log.stat().st_mode & 0o777)}")
     return failures
 
 
