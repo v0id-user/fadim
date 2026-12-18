@@ -194,8 +194,9 @@ class Soju:
             f"db sqlite3 {self.dir / 'soju.db'}\n"
             f"message-store db\n"
         )
-        subprocess.run([self.db_tool, "-config", str(config), "create-user", user, "-password", password, "-admin"],
-                       check=True, capture_output=True, text=True)
+        # sojudb reads the new user's password from standard input.
+        subprocess.run([self.db_tool, "-config", str(config), "create-user", user],
+                       input=password + "\n", check=True, capture_output=True, text=True)
         self.proc = subprocess.Popen([self.binary, "-config", str(config)], cwd=self.dir,
                                      stdout=subprocess.DEVNULL, stderr=(self.dir / "soju.log").open("w"))
         wait_for_port(self.port)
@@ -398,6 +399,7 @@ def scenario_bouncer(ctx) -> list[str]:
         "irc-disconnect",
         "wait-offline 10",
         "irc-pref IRC:SASL Username=fadim/test",
+        "irc-password bouncer-pass-1",
         "irc-connect",
         "wait-online 20",
         "irc-join #bnc",
@@ -408,6 +410,7 @@ def scenario_bouncer(ctx) -> list[str]:
         "signal offline",
         "wait-file 30 missed-sent",
         "reset-events",
+        "irc-password bouncer-pass-1",
         "irc-connect",
         "wait-online 20",
         "wait-text #bnc 30 missed message two",
