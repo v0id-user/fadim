@@ -190,7 +190,8 @@ void AIExplodeOnEnumerationMutation(id dummy) {
 		//make sure the containing folder for debug logs exists.
 		folder = [NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, /*expandTilde*/ YES) objectAtIndex:0];
 		folder = [folder stringByAppendingPathComponent:@"Logs"];
-		folder = [folder stringByAppendingPathComponent:@"Adium Debug"];
+		// Adium writes to "Adium Debug"; Fadim keeps its own folder.
+		folder = [folder stringByAppendingPathComponent:@"Fadim Debug"];
 		BOOL success = [mgr createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
 		if((!success) && (errno != EEXIST)) {
 			/*raise an exception if the folder could not be created,
