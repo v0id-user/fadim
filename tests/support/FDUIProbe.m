@@ -48,6 +48,7 @@
  *   view-state <chat>                 report the message view's queue length and readiness
  *   expect-js <chat> <expression>     fail unless the JavaScript expression is true in the message view
  *   expect-notification <s> <text>    wait for a notification whose title or body contains the text
+ *   save-menus <file>                 write the menu bar's menus and items to <out>/<file>
  *   expect-no-notification <text>     fail if any notification so far contains the text
  *   wait-chat <s> <name>              wait until a chat with this name is open
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
@@ -467,6 +468,15 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			return NO;
 		});
 		return NO;
+	} else if ([command isEqualToString:@"save-menus"]) {
+		NSMutableString *text = [NSMutableString string];
+		for (NSMenuItem *top in NSApp.mainMenu.itemArray) {
+			[text appendFormat:@"%@\n", top.submenu.title];
+			for (NSMenuItem *item in top.submenu.itemArray) {
+				[text appendFormat:@"  %@\n", item.isSeparatorItem ? @"---" : item.title];
+			}
+		}
+		[text writeToFile:[gOut stringByAppendingPathComponent:argument] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 	} else if ([command isEqualToString:@"expect-no-notification"]) {
 		for (NSString *n in gNotifications) {
 			if ([n containsString:argument]) FDFail([NSString stringWithFormat:@"unexpected notification: %@", n]);

@@ -305,10 +305,6 @@
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>Fadim</string>
-	<key>CFBundleHelpBookFolder</key>
-	<string>AdiumHelp</string>
-	<key>CFBundleHelpBookName</key>
-	<string>Fadim Help</string>
 	<key>CFBundleIconFile</key>
 	<string>Adium.icns</string>
 	<key>CFBundleIdentifier</key>

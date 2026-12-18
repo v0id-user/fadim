@@ -19,4 +19,3 @@ for plugin in Plugins/*/; do
 	rsync -a $excludes --exclude '*.h' --exclude '*.m' --exclude '*.pch' "$plugin" "$dest"/
 done
 
-rsync -a --delete AdiumHelp/ "$dest"/AdiumHelp/

@@ -48,13 +48,8 @@
 #import <sys/sysctl.h>
 #import "ESDebugController.h"
 
-// Fadim has no website of its own; every link goes to the repository.
-#define FADIM_REPOSITORY_PAGE				@"https://github.com/v0id-user/fadim"
 #define ADIUM_CONTRIBUTE_PAGE				FADIM_REPOSITORY_PAGE @"/blob/master/CONTRIBUTING.md"
-#define ADIUM_DONATE_PAGE					FADIM_REPOSITORY_PAGE
 #define ADIUM_REPORT_BUG_PAGE				FADIM_REPOSITORY_PAGE @"/issues"
-#define ADIUM_FORUM_PAGE					FADIM_REPOSITORY_PAGE @"/discussions"
-#define ADIUM_FEEDBACK_PAGE					FADIM_REPOSITORY_PAGE @"/issues"
 #define ADIUM_VERSION_HISTORY_PAGE			FADIM_REPOSITORY_PAGE @"/blob/master/CHANGES.md"
 
 //Portable Adium prefs key
@@ -382,12 +377,6 @@ static NSString	*prefsCategory;
 - (IBAction)showVersionHistory:(id)sender{
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:ADIUM_VERSION_HISTORY_PAGE]];
 }
-- (IBAction)sendFeedback:(id)sender{
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:ADIUM_FEEDBACK_PAGE]];
-}
-- (IBAction)showForums:(id)sender{
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:ADIUM_FORUM_PAGE]];
-}
 - (IBAction)showXtras:(id)sender{
 	[[AIXtrasManager sharedManager] showXtras];
 }
@@ -395,11 +384,6 @@ static NSString	*prefsCategory;
 - (IBAction)contibutingToAdium:(id)sender
 {
 	[[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:ADIUM_CONTRIBUTE_PAGE]];
-}
-- (IBAction)donate:(id)sender
-{
-	/* This should be reimplemented as an in-app webview */
-	[[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:ADIUM_DONATE_PAGE]];
 }
 
 - (void)unreadQuitQuestion:(NSNumber *)number userInfo:(id)info suppression:(NSNumber *)suppressed

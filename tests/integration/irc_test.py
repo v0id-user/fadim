@@ -328,6 +328,7 @@ def scenario_channel(ctx) -> list[str]:
         "wait-text #fadim 20 You are now known as fadimnew",
         "wait-text #fadim 20 after the nick change",
         "save-text #fadim channel.txt",
+        "save-menus menus.txt",
         "snapshot channel",
         "events",
         "irc-disconnect",
@@ -360,6 +361,15 @@ def scenario_channel(ctx) -> list[str]:
         failures.append(str(error))
     status, output = app.finish()
     ctx.record_app(status, output)
+
+    # The menus carry Fadim's name and nothing that links to Adium's services.
+    menus = (ctx.out / "app" / "menus.txt").read_text() if (ctx.out / "app" / "menus.txt").exists() else ""
+    for wanted in ("About Fadim", "Hide Fadim", "Quit Fadim", "Fadim Help"):
+        if wanted not in menus:
+            failures.append(f"menu item {wanted!r} is missing")
+    for unwanted in ("Adium", "Check For Updates", "Donate", "Forums"):
+        if unwanted in menus:
+            failures.append(f"a menu still shows {unwanted!r}")
 
     # Logs and settings must be private to the user.
     support = ctx.out / "app" / "home" / "Library" / "Application Support" / "Fadim"

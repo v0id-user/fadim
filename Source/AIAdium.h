@@ -31,6 +31,9 @@
 			AIFileTransferController, AILoginController, AIInterfaceController, AIContactController,
 			AIDockController, AIMediaController;
 
+/// Fadim has no website of its own; its links go to the repository.
+#define FADIM_REPOSITORY_PAGE @"https://github.com/v0id-user/fadim"
+
 @interface AIAdium : NSObject <AIAdium> {
 @private
 	IBOutlet	NSObject <AIMenuController>			*menuController;
@@ -64,11 +67,8 @@
 - (IBAction)showAboutBox:(id)sender;
 - (IBAction)showVersionHistory:(id)sender;
 - (IBAction)reportABug:(id)sender;
-- (IBAction)sendFeedback:(id)sender;
-- (IBAction)showForums:(id)sender;
 - (IBAction)showXtras:(id)sender;
 - (IBAction)confirmQuit:(id)sender;
 - (IBAction)contibutingToAdium:(id)sender;
-- (IBAction)donate:(id)sender;
 
 @end

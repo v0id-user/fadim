@@ -414,19 +414,18 @@
 	[[menuItem_window submenu] setTitle:AILocalizedString(@"Window","Title of the Window menu")];
 	[[menuItem_help submenu] setTitle:AILocalizedString(@"Help","Title of the Help menu")];
 	
-	//Adium menu
-	[menuItem_aboutAdium setTitle:AILocalizedString(@"About Adium",nil)];
+	//Application menu
+	[[menuItem_aboutAdium menu] setTitle:@"Fadim"];
+	[menuItem_aboutAdium setTitle:AILocalizedString(@"About Fadim",nil)];
 	[menuItem_adiumXtras setTitle:[AILocalizedString(@"Xtras Manager",nil) stringByAppendingEllipsis]];
-	[menuItem_checkForUpdates setTitle:[AILocalizedString(@"Check For Updates",nil) stringByAppendingEllipsis]];
 	[menuItem_preferences setTitle:[AILocalizedString(@"Preferences",nil) stringByAppendingEllipsis]];
-	[menuItem_donate setTitle:[AILocalizedString(@"Donate",nil) stringByAppendingEllipsis]];
-	[menuItem_helpOut setTitle:[AILocalizedString(@"Contributing to Adium",nil) stringByAppendingEllipsis]];
+	[menuItem_helpOut setTitle:[AILocalizedString(@"Contributing to Fadim",nil) stringByAppendingEllipsis]];
 
 	[menuItem_services setTitle:AILocalizedString(@"Services","Services menu item in the Adium menu")];
-	[menuItem_hideAdium setTitle:AILocalizedString(@"Hide Adium",nil)];
+	[menuItem_hideAdium setTitle:AILocalizedString(@"Hide Fadim",nil)];
 	[menuItem_hideOthers setTitle:AILocalizedString(@"Hide Others",nil)];
 	[menuItem_showAll setTitle:AILocalizedString(@"Show All",nil)];
-	[menuItem_quitAdium setTitle:AILocalizedString(@"Quit Adium",nil)];
+	[menuItem_quitAdium setTitle:AILocalizedString(@"Quit Fadim",nil)];
 
 	//File menu	
 	[menuItem_reopenTab setTitle:AILocalizedString(@"Reopen Closed Tab", "Title for the reopen closed tab menu item")];
@@ -487,12 +486,21 @@
 	[menuItem_bringAllToFront setTitle:AILocalizedString(@"Bring All to Front",nil)];
 
 	//Help menu
-	[menuItem_adiumHelp setTitle:AILocalizedString(@"Adium Help",nil)];
+	[menuItem_adiumHelp setTitle:AILocalizedString(@"Fadim Help",nil)];
 	[menuItem_releaseNotes setTitle:AILocalizedString(@"View Release Notes",nil)];
-	[menuItem_contribute setTitle:AILocalizedString(@"Contribute",nil)];
 	[menuItem_reportABug setTitle:AILocalizedString(@"Report a Bug",nil)];
-	[menuItem_sendFeedback setTitle:AILocalizedString(@"Send Feedback",nil)];
-	[menuItem_adiumForums setTitle:AILocalizedString(@"Adium Forums",nil)];
+
+	/* Fadim has no updater, takes no donations and has no forum; Contribute and Send Feedback
+	 * repeated Contributing to Fadim and Report a Bug. */
+	for (NSMenuItem *item in @[menuItem_checkForUpdates, menuItem_donate, menuItem_contribute, menuItem_sendFeedback, menuItem_adiumForums]) {
+		NSMenu *menu = item.menu;
+		[menu removeItem:item];
+		// Drop separators left leading, trailing or doubled.
+		for (NSInteger i = menu.numberOfItems - 1; i >= 0; i--) {
+			if (![menu itemAtIndex:i].isSeparatorItem) continue;
+			if (i == 0 || i == menu.numberOfItems - 1 || [menu itemAtIndex:i - 1].isSeparatorItem) [menu removeItemAtIndex:i];
+		}
+	}
 }
 
 #pragma mark Menu delegate (contextual menu)
