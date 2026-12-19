@@ -788,6 +788,17 @@ def scenario_busy(ctx) -> list[str]:
         start = time.time()
         for n in range(1, burst + 1):
             peer.send(f"PRIVMSG #busy :burst {n} end")
+            if n % 100 == 0:
+                # ergo copies each line to every member from one goroutine and writes the copies out
+                # only when that goroutine waits for input. Sent unbroken, the burst keeps it busy, and
+                # on a loaded machine Fadim's copy (113 KB with server-time and msgid tags) fills the
+                # server's 96 KB send queue before any of it is written, however fast Fadim reads: a
+                # client that only reads is dropped the same way. The PONG comes once the server has
+                # handled these lines, so it never holds more than 100 of them for anyone.
+                mark = peer.mark()
+                peer.send(f"PING :busy-{n}")
+                peer.expect(lambda l: " PONG " in l and l.split()[-1].lstrip(":") == f"busy-{n}",
+                            f"the PONG after line {n}", start=mark)
         ctx.wait_signal("burst-shown", 200)
         print(f"  busy: {members} members; {burst} messages on screen {time.time() - start:.1f}s after the first was sent")
         ctx.wait_signal("reading", 60)
