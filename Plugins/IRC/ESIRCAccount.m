@@ -62,6 +62,7 @@ static const NSUInteger FDLastSeenIDLimit = 1000;
 	NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *_lastSeenIDs;
 	BOOL _lastSeenSaveScheduled;
 	NSMutableSet<NSString *> *_closingChannels;
+	NSString *_nextQuitMessage;
 	AIChat *_replyChat;
 	NSDate *_replyChatDate;
 	NSMutableDictionary<NSString *, NSDate *> *_readMarkers;
@@ -356,7 +357,8 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 		[self saveLastSeen];
 
 		if (_session) {
-			NSString *quit = [self preferenceForKey:KEY_IRC_QUIT_MESSAGE group:GROUP_ACCOUNT_STATUS];
+			NSString *quit = _nextQuitMessage ?: [self preferenceForKey:KEY_IRC_QUIT_MESSAGE group:GROUP_ACCOUNT_STATUS];
+			_nextQuitMessage = nil;
 			[_session disconnectWithMessage:quit.length ? quit : @"Fadim"];
 		} else {
 			[self didDisconnect];
@@ -1462,7 +1464,8 @@ static NSArray<NSString *> *FDSplitFirstWord(NSString *text)
 	} else if ([command isEqualToString:@"quote"] || [command isEqualToString:@"raw"]) {
 		if (rest.length) [_session sendLine:rest];
 	} else if ([command isEqualToString:@"quit"]) {
-		if (rest.length) [self setPreference:rest forKey:KEY_IRC_QUIT_MESSAGE group:GROUP_ACCOUNT_STATUS];
+		// The reason is for this quit only; the account keeps its own quit message.
+		_nextQuitMessage = rest.length ? rest : nil;
 		[self setShouldBeOnline:NO];
 	} else if ([command isEqualToString:@"clear"]) {
 		// Handled by the message view; nothing goes to the server.
@@ -1534,7 +1537,10 @@ static NSArray<NSString *> *FDSplitFirstWord(NSString *text)
 - (void)requestChannelList:(NSString *)filter
 {
 	if (!_session.registered) return;
-	[[FDIRCChannelListWindowController controllerForAccount:self] beginLoading];
+	FDIRCChannelListWindowController *controller = [FDIRCChannelListWindowController controllerForAccount:self];
+	[controller beginLoading];
+	// A typed /list shows the list it asks for; loading first keeps the window from asking again.
+	if (!controller.window.isVisible) [controller showWindow:nil];
 	[_session requestChannelList:filter.length ? filter : nil];
 }
 
