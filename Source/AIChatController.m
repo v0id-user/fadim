@@ -969,8 +969,7 @@
 	}
 
 	//Always notify Adium that the list changed so it can be updated, caches can be modified, etc.
-	[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged
-											  object:chat];
+	[chat participantsChanged];
 }
 
 /*!
@@ -985,8 +984,7 @@
 		[adiumChatEvents chat:chat removedListContact:inContact];
 	}
 
-	[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged
-											  object:chat];
+	[chat participantsChanged];
 }
 
 - (NSString *)defaultInvitationMessageForRoom:(NSString *)room account:(AIAccount *)inAccount

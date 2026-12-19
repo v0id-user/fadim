@@ -72,6 +72,8 @@ static const NSUInteger FDLastSeenIDLimit = 1000;
 	AIChat *_replyChat;
 	NSDate *_replyChatDate;
 	NSMutableDictionary<NSString *, NSDate *> *_readMarkers;
+	// Chats whose members changed in the lines being handled; their member lists update once, after them.
+	NSMutableArray<AIChat *> *_chatsChangingMembers;
 }
 
 #pragma mark Lifecycle
@@ -436,6 +438,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 
 - (void)session:(FDIRCSession *)session didDisconnectWithError:(NSError *)error
 {
+	[self finishMemberChanges];
 	if (session != _session) return;
 	FDIRCTrustFailure *trustFailure = session.connection.trustFailure;
 	// A server that requires TLS counts its policy from when the last connection to it closed.
@@ -837,6 +840,32 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 
 #pragma mark Receiving events
 
+/// A chat whose members are about to change. While lines that arrived together are handled, its member
+/// list waits for all of them and then updates once: a netsplit's hundreds of quits, or a burst of joins,
+/// resort and redraw a channel of thousands once instead of once each.
+- (nullable AIChat *)chatChangingMembers:(nullable AIChat *)chat
+{
+	if (!chat || !_session.handlingReceivedLines) return chat;
+	if (!_chatsChangingMembers) _chatsChangingMembers = [NSMutableArray array];
+	if ([_chatsChangingMembers indexOfObjectIdenticalTo:chat] == NSNotFound) {
+		[_chatsChangingMembers addObject:chat];
+		[chat beginParticipantChanges];
+	}
+	return chat;
+}
+
+- (void)finishMemberChanges
+{
+	NSArray<AIChat *> *chats = _chatsChangingMembers;
+	_chatsChangingMembers = nil;
+	for (AIChat *chat in chats) [chat endParticipantChanges];
+}
+
+- (void)sessionDidHandleReceivedLines:(FDIRCSession *)session
+{
+	[self finishMemberChanges];
+}
+
 - (void)session:(FDIRCSession *)session didReceiveEvent:(FDIRCEvent *)event
 {
 	if (session != _session) return;
@@ -888,7 +917,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 		return;
 	}
 
-	AIChat *chat = [self existingChatForChannel:event.channel];
+	AIChat *chat = [self chatChangingMembers:[self existingChatForChannel:event.channel]];
 	if (!chat) return;
 	if (!event.isHistory) {
 		AIListContact *contact = [self contactForNick:event.nick];
@@ -924,7 +953,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 
 - (void)handlePart:(FDIRCEvent *)event
 {
-	AIChat *chat = [self existingChatForChannel:event.channel];
+	AIChat *chat = [self chatChangingMembers:[self existingChatForChannel:event.channel]];
 	if (!chat) return;
 	NSString *reason = event.text.length ? [NSString stringWithFormat:@" (%@)", event.text] : @"";
 
@@ -948,7 +977,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 
 - (void)handleKick:(FDIRCEvent *)event
 {
-	AIChat *chat = [self existingChatForChannel:event.channel];
+	AIChat *chat = [self chatChangingMembers:[self existingChatForChannel:event.channel]];
 	if (!chat) return;
 	NSString *reason = event.text.length ? [NSString stringWithFormat:@" (%@)", event.text] : @"";
 	if (event.isSelf) {
@@ -968,7 +997,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	NSString *reason = event.text.length ? [NSString stringWithFormat:@" (%@)", event.text] : @"";
 	NSString *text = [NSString stringWithFormat:AILocalizedString(@"%@ quit%@", nil), event.nick, reason];
 	for (NSString *channel in event.channels) {
-		AIChat *chat = [self existingChatForChannel:channel];
+		AIChat *chat = [self chatChangingMembers:[self existingChatForChannel:channel]];
 		if (!chat) continue;
 		if (!event.isHistory) [self removeNick:event.nick fromChat:chat];
 		if (chat.showJoinLeave) [self showEvent:text inChat:chat type:@"irc-quit" date:event.date];
@@ -998,12 +1027,12 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	}
 
 	for (NSString *channel in event.channels) {
-		AIChat *chat = [self existingChatForChannel:channel];
+		AIChat *chat = [self chatChangingMembers:[self existingChatForChannel:channel]];
 		if (!chat) continue;
 		if (!event.isHistory) {
 			FDIRCMember *member = [_session channelNamed:channel].members[[self foldedName:newNick]];
 			[chat setFlags:[self flagsForModes:member.modes away:member.away] forContact:contact];
-			[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged object:chat];
+			[chat participantsChanged];
 		}
 		if (chat.showJoinLeave || event.isSelf) [self showEvent:text inChat:chat type:@"irc-nick" date:event.date];
 	}
@@ -1036,7 +1065,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 
 - (void)handleNames:(FDIRCEvent *)event
 {
-	AIChat *chat = [self existingChatForChannel:event.channel];
+	AIChat *chat = [self chatChangingMembers:[self existingChatForChannel:event.channel]];
 	FDIRCChannel *channel = [_session channelNamed:event.channel];
 	if (!chat || !channel) return;
 
@@ -1056,12 +1085,12 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 		[chat setFlags:[self flagsForModes:member.modes away:member.away] forContact:[self contactForNick:member.nick]];
 	}
 	[[AIContactObserverManager sharedManager] endListObjectNotificationsDelay];
-	[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged object:chat];
+	[chat participantsChanged];
 }
 
 - (void)handleMode:(FDIRCEvent *)event
 {
-	AIChat *chat = [self existingChatForChannel:event.channel];
+	AIChat *chat = [self chatChangingMembers:[self existingChatForChannel:event.channel]];
 	if (!chat) return;
 	if (!event.isHistory && event.channels.count) {
 		FDIRCChannel *channel = [_session channelNamed:event.channel];
@@ -1070,7 +1099,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 			AIListContact *contact = [self existingContactForNick:nick];
 			if (member && contact) [chat setFlags:[self flagsForModes:member.modes away:member.away] forContact:contact];
 		}
-		[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged object:chat];
+		[chat participantsChanged];
 	}
 	[self showEvent:[NSString stringWithFormat:AILocalizedString(@"%@ sets mode %@", nil), event.nick ?: @"?", event.text]
 	         inChat:chat type:@"irc-mode" date:event.date];

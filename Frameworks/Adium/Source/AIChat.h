@@ -112,6 +112,9 @@ typedef enum {
 	NSMutableDictionary	*participatingContactsFlags;
 	NSMutableDictionary	*participatingContactsAliases;
 	NSMutableArray		*participatingContacts;
+	NSUInteger			participantChangeDepth;
+	BOOL				participantsChangedMeanwhile;
+	NSMutableArray		*contactsLeftMeanwhile;
 	
 	AIListContact		*preferredContact;
 	NSString			*name;
@@ -176,6 +179,17 @@ typedef enum {
 - (void)removeSavedValuesForContactUID:(NSString *)contactUID;
 
 - (void)resortParticipants;
+
+/*!
+ * Changes to the participants between these calls post one Chat_ParticipatingListObjectsChanged, at the
+ * end, instead of one each: a burst of joins and parts in a large channel then resorts and reloads the
+ * member list once. A contact that leaves meanwhile is kept until then, so the member list never holds
+ * one that is gone. The calls nest.
+ */
+- (void)beginParticipantChanges;
+- (void)endParticipantChanges;
+/// Posts Chat_ParticipatingListObjectsChanged now, or at the end of the changes in progress.
+- (void)participantsChanged;
 
 - (void)addParticipatingListObject:(AIListContact *)inObject notify:(BOOL)notify;
 - (void)addParticipatingListObjects:(NSArray *)inObjects notify:(BOOL)notify;

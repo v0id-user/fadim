@@ -108,6 +108,7 @@ static int nextChatNumber = 0;
 	[participatingContacts release];
 	[participatingContactsFlags release];
 	[participatingContactsAliases release];
+	[contactsLeftMeanwhile release];
 	[dateOpened release];
 	[ignoredListContacts release];
 	[pendingOutgoingContentObjects release];
@@ -422,6 +423,37 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 	[participatingContacts sortUsingFunction:userListSort context:self];
 }
 
+- (void)beginParticipantChanges
+{
+	participantChangeDepth++;
+}
+
+- (void)endParticipantChanges
+{
+	if (!participantChangeDepth || --participantChangeDepth) return;
+	if (participantsChangedMeanwhile) {
+		participantsChangedMeanwhile = NO;
+		[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged object:self];
+	}
+	[contactsLeftMeanwhile removeAllObjects];
+}
+
+- (void)participantsChanged
+{
+	if (participantChangeDepth) {
+		participantsChangedMeanwhile = YES;
+	} else {
+		[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged object:self];
+	}
+}
+
+- (void)keepContactsLeavingMeanwhile:(NSArray *)contacts
+{
+	if (!participantChangeDepth || !contacts.count) return;
+	if (!contactsLeftMeanwhile) contactsLeftMeanwhile = [[NSMutableArray alloc] init];
+	[contactsLeftMeanwhile addObjectsFromArray:contacts];
+}
+
 /*!
  * @brief Remove the saved values for a contact
  *
@@ -709,6 +741,7 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 		
 		//make sure removing it from the array doesn't deallocate it immediately, since we need it for -chat:removedListContact:
 		[inObject retain];
+		[self keepContactsLeavingMeanwhile:[NSArray arrayWithObject:inObject]];
 		
 		[participatingContacts removeObject:inObject];
 		
@@ -736,6 +769,8 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 
 - (void)removeAllParticipatingContactsSilently
 {
+	[self keepContactsLeavingMeanwhile:participatingContacts];
+
 	/* Note that allGroupChatsContainingContact won't count this chat if it's already marked as not open */
 	for (AIListContact *listContact in self) {
 		if (listContact.isStranger &&
@@ -749,8 +784,7 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 	[participatingContactsFlags removeAllObjects];
 	[participatingContactsAliases removeAllObjects];
 
-	[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged
-											  object:self];
+	[self participantsChanged];
 }
 
 @synthesize expanded;
