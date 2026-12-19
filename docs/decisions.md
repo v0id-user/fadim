@@ -39,21 +39,38 @@ the user sees the certificate and chooses. Trusting it pins its SHA-256
 fingerprint to that account only. There is no "always accept" setting and no
 silent fallback to plain text.
 
-## The legacy WebView stays, for now
+## The message view is a WKWebView
 
-Adium's message view is built on the synchronous WebView API: it walks and edits
-the DOM from Objective-C (`DOMDocument`, `DOMRange` for topic editing), evaluates
-JavaScript synchronously, and exposes a small `client` object to message styles.
-Every message style Xtra is written against that environment. `WKWebView` runs out
-of process with an asynchronous API and no DOM access from the app, so moving to
-it means rewriting the message view controller and its style loading and checking
-every bundled style. That port is not done.
+`FDMessageWebView` (`Plugins/WebKitMessageView`) draws Adium's template and message
+styles in a WebContent process of its own, apart from Fadim's. The legacy
+`WebView` ran them inside Fadim and is deprecated.
 
-What was done instead: incoming text is escaped before it reaches the view, the
-view loads nothing from the network, cookies are off, and the bridge exposes only
-logging, image zoom and the page-ready signal. The risk that remains is that
-`WebView` is deprecated: a future macOS may remove it, and it runs in Fadim's own
-process.
+- Files reach the page through a `fadim-file:` URL scheme
+  (`FDMessageViewResources`). It serves only the app bundle, Fadim's Application
+  Support and Caches folders, and images in the temporary folder, after resolving
+  symlinks. Each page is served once, with a Content-Security-Policy that allows
+  `fadim-file:` and `data:` and nothing on the network.
+- The controller cannot touch the DOM from Objective-C, so every change (a new
+  message, the topic, a mark, the focus line) is a script. Scripts queue in order
+  and run in one batch per turn of the run loop, once the page is ready.
+- Message styles keep `window.client` (`debugLog`, `zoomImage`). `document.body`
+  reports the page's scroll position and height, as WebKit did when the styles
+  were written; Renkoo and minimal_mod read them to scroll.
+- Topic edits and the image under a context menu come from a script world of
+  Fadim's own, which page scripts cannot reach. An edit counts only when it began
+  with a trusted double-click, so a script in the page cannot send TOPIC. A topic
+  edited to the text it already had sends nothing, since the server announces
+  every TOPIC to the channel.
+- Mention and focus marks are drawn in a view over the scroller's edge, from
+  positions the page reports.
+- If the WebContent process exits, the view loads its template again. The
+  messages it showed are gone from the view; with logging on, the chat log
+  keeps them.
+
+The `styles` scenario checks all seven bundled styles and saves a snapshot of
+each. On the last build with the legacy view, five of them (Mockie, Renkoo,
+Stockholm, minimal_mod, yMous) drew without their stylesheets; Smooth Operator
+and Gone Dark drew the same in both.
 
 ## Built with make and the Command Line Tools
 

@@ -19,11 +19,12 @@ make irc-test        # needs ergo and soju; see tests/README.md
 
 Open items, most useful first:
 
-1. WKWebView message view (not done; see docs/decisions.md)
-2. Tests for sleep/wake and network-change reconnects, log search and ZNC playback
-3. A Fadim application icon to replace Adium's duck
-4. The Edit menu shows Start Dictation twice and Emoji & Symbols three times. AppKit
+1. Tests for sleep/wake and network-change reconnects, log search and ZNC playback
+2. A Fadim application icon to replace Adium's duck
+3. The Edit menu shows Start Dictation twice and Emoji & Symbols three times. AppKit
    adds these items, not the nib or Fadim's code, and the cause is not found yet.
+4. If a message view's WebContent process exits, the view starts empty again; the
+   chat log keeps the messages, but the view does not show them back.
 
 ## Requirements
 
@@ -121,7 +122,10 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 | A slow screen never gets Fadim dropped | Done | `stall`: the main thread stops for 8 s during 1.2 MB of messages at about 8 MB/s; 15 of 15 runs pass. With the reader on the main thread (before ad6eac8) the server drops Fadim ("SendQ exceeded") every time, as it once did on CI |
 | Dedupe | Done | `bouncer`; unit `replayedMessagesWithTheSameTimeAllShow`, and `replayKeepsMessagesThatShareTheLastSeenMillisecond` for messages sharing the last-seen millisecond across a reconnect |
 | Unicode, Arabic and bidirectional text | Done | `channel` sends Arabic; unit `FDBidiTests`; a snapshot shows it right-aligned |
-| WKWebView | Not done | docs/decisions.md |
+| WKWebView | Done | commit c86aa4e; every integration scenario passes on the debug and release builds; docs/decisions.md |
+| Bundled message styles draw as designed | Done | `styles`: all seven load their own stylesheet, show their header and topic, and keep the newest message in view; a snapshot of each. Five of them drew without their stylesheets in the legacy view |
+| The message view loads nothing from the network or outside Fadim's folders | Done | `untrusted`: a local web server sees no connection; a stylesheet outside the allowed folders is refused |
+| Topic edits only from the user | Done | `untrusted`: a page script's edit sends nothing; a real double-click, typing and Return sends TOPIC |
 
 ### History
 

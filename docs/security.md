@@ -54,9 +54,17 @@ or test that backs it.
   characters or commas is refused, so a link cannot smuggle a second IRC command.
   A link clicked in a chat always opens in Fadim, whichever app the system
   uses for IRC links. Tested by `FDIRCLinkTests` and the `untrusted` scenario.
-- The message view does not send cookies, and it loads nothing from the
-  network, only files from the app and your Xtras. Message styles that
-  link to web fonts or images get none of them.
+- The message view loads nothing from the network. Its page may load only
+  `fadim-file:` and `data:` URLs (a Content-Security-Policy), and `fadim-file:`
+  serves only the app bundle, Fadim's folders in Application Support (where your
+  Xtras are) and Caches, and images in the temporary folder. Message
+  styles that link to web fonts or images get none of them. The view keeps no
+  cookies or site data (a non-persistent data store). Tested by `untrusted`: a
+  stylesheet outside those folders and one on a web server at 127.0.0.1 are both
+  refused, and the server sees no connection. Not checked: DNS lookups for the
+  host names in links.
+- Clicking a web link opens it in your browser; the view itself never leaves its
+  page and opens no windows.
 - Other people's DCC offers (file transfers and direct chats) are refused
   without connecting (`dccOffersAreRefused`).
 - Fadim answers CTCP PING and CLIENTINFO. VERSION (which tells others you use
@@ -72,8 +80,11 @@ or test that backs it.
 - Xtras are still installed by opening them: message styles, emoticons, sounds,
   icons and contact list themes. A message style is HTML, CSS and JavaScript, and
   its JavaScript runs in the message view, so install message styles only from
-  sources you trust. The view's bridge to native code is limited to logging,
-  zooming an image and noting that the page has loaded.
+  sources you trust. A script in the page can reach native code only to log, to
+  say the page has loaded, and to report where it is scrolled and where marks go.
+  Topic edits come from a separate script world that the page cannot reach, and
+  count only when they began with your double-click: a script in the page
+  cannot set the topic. Tested by `untrusted`.
 - AppleScript: Fadim can be scripted like Adium. A script set (Adium's
   `.AdiumScripts` Xtras, plus the bundled System Statistics set) runs when you
   type one of its `%_` keywords in a message, and a "Run AppleScript" event
@@ -83,9 +94,9 @@ or test that backs it.
   source text. macOS asks before a script controls another app: the bundled
   `%_activeApp` and `%_safari` use System Events and Safari. `%_uptime` needs
   no permission and is tested by the `channel` scenario.
-- The message view is the legacy `WebView`, which is deprecated. It runs in
-  Fadim's own process, not in a separate sandboxed web process as `WKWebView`
-  would. See [decisions.md](decisions.md).
+- The message view is a `WKWebView`: message styles and the text they show run
+  in a WebContent process of their own, apart from Fadim's process. See
+  [decisions.md](decisions.md).
 
 ## Data on disk
 
