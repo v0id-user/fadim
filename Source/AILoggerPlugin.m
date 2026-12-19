@@ -180,7 +180,25 @@ static dispatch_semaphore_t jobSemaphore;
 static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log data to N-1 ahead
 
 @implementation AILoggerPlugin
-@synthesize dirtyLogSet, indexingAllowed, loggingEnabled, logsToIndex, logsIndexed, canCloseIndex, canSaveDirtyLogSet, activeAppenders, logHTML, xhtmlDecoder, statusTranslation, isIndexing, indexIsFlushing;
+@synthesize dirtyLogSet, indexingAllowed, loggingEnabled, logsToIndex, logsIndexed, canCloseIndex, canSaveDirtyLogSet, activeAppenders, logHTML, xhtmlDecoder, statusTranslation, indexIsFlushing;
+
+- (BOOL)isIndexing
+{
+	return isIndexing;
+}
+
+/// An open viewer searches again whenever indexing ends, whichever path ended it, so its results cover every
+/// transcript indexed.
+- (void)setIsIndexing:(BOOL)value
+{
+	BOOL ended = (isIndexing && !value);
+	isIndexing = value;
+	if (ended) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[[AILogViewerWindowController existingWindowController] logIndexingProgressUpdate];
+		});
+	}
+}
 
 #pragma mark -
 #pragma mark Public Methods
@@ -1558,9 +1576,6 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 		}
 	}
 	self.isIndexing = NO;
-	dispatch_async(dispatch_get_main_queue(), ^{
-		[[AILogViewerWindowController existingWindowController] logIndexingProgressUpdate];
-	});
 }
 
 - (void)_saveDirtyLogSet

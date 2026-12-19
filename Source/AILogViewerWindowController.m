@@ -560,6 +560,7 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 {
     NSMutableString     *progress = nil;
     BOOL				indexing = plugin.isIndexing;
+	BOOL				pending = (searching || indexing || searchStartedWhileIndexing);
 
     //We always convey the number of logs being displayed
     [resultsLock lock];
@@ -588,7 +589,7 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 			progress = [NSMutableString string];
 		}
 
-		if (searching || indexing) {
+		if (pending) {
 			[progress appendString:[NSString stringWithFormat:AILocalizedString(@"Searching for '%@'",nil),activeSearchString]];
 		} else {
 			[progress appendString:[NSString stringWithFormat:AILocalizedString(@"Search for '%@' complete.",nil),activeSearchString]];
@@ -610,12 +611,12 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 		}
     }
 	
-	if (progress && (searching || indexing || !(activeSearchString && [activeSearchString length]))) {
+	if (progress && (pending || !(activeSearchString && [activeSearchString length]))) {
 		[progress appendString:[NSString ellipsis]];
 	}
 
     //Enable/disable the searching animation
-    if (searching || indexing) {
+    if (pending) {
 		[progressIndicator startAnimation:nil];
     } else {
 		[progressIndicator stopAnimation:nil];
@@ -1254,6 +1255,9 @@ NSInteger compareRectLocation(id obj1, id obj2, void *context)
 
 	searching = YES;
 	indexingUpdatesReceivedWhileSearching = 0;
+	//A content search that starts while transcripts are being indexed misses the ones not indexed yet. The viewer
+	//searches again when indexing ends, and only that search is shown as complete.
+	searchStartedWhileIndexing = (searchMode == LOG_SEARCH_CONTENT && [activeSearchString length] && plugin.isIndexing);
     searchDict = [NSDictionary dictionaryWithObjectsAndKeys:
 		[NSNumber numberWithInteger:activeSearchID], @"ID",
 		[NSNumber numberWithInteger:searchMode], @"Mode",

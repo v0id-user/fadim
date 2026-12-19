@@ -71,6 +71,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
   damaged index
 - A transcript search typed a letter at a time no longer ends with no results:
   an older search, ending late, cancelled the newest one
+- A transcript search shows as complete only once it has covered every
+  transcript; one that started while transcripts were being indexed runs again
 - Choosing a dock icon no longer writes into the application bundle, which
   broke its code signature
 - A channel's member list is updated once for all the lines read from the
