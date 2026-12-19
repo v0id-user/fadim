@@ -983,22 +983,33 @@ def scenario_stall(ctx) -> list[str]:
 
 
 def scenario_flood(ctx) -> list[str]:
-    """Fadim reading at full speed: a server that cannot drop a client (Blaster) writes 10,000
-    lines as fast as Fadim takes them. Real servers' limits are tested by busy and stall; this
-    measures Fadim alone.
+    """Fadim reading at full speed: a server that cannot drop a client (Blaster) writes lines as
+    fast as Fadim takes them. Real servers' limits are tested by busy and stall; this measures
+    Fadim alone.
 
-    The same lines come twice, to two fresh profiles. First the view keeps every message, so every
-    line must show, in order. Then the view has its default scrollback limit (5,000 messages): the
-    oldest leave the view, the newest must show unbroken to the last, and the view's memory is
-    measured against the first run's."""
-    count = 10000
+    Two fresh profiles. First the view keeps every message: 10,000 lines in one burst, and every
+    line must show, in order. Then the view has its default scrollback limit of 5,000 messages:
+    20,000 lines in four bursts of 5,000. After each burst the newest line shows and the view
+    holds 5,000 to 5,500 lines (it trims once it holds a tenth more than its limit), ending
+    unbroken at the newest, and the message view's memory is reported, so its growth can be
+    compared with the first profile's."""
     # Full-length lines (about 450 bytes, near IRC's 512) so the flood outgrows the socket
     # buffers and Fadim has to read it, not the kernel.
     filler = "x" * 380
-    lines = [f":blaster!b@127.0.0.1 PRIVMSG #flood :flood {n} end {filler}" for n in range(1, count + 1)]
-    size = sum(len(line) + 2 for line in lines)
+
+    def make_lines(count: int) -> list[str]:
+        return [f":blaster!b@127.0.0.1 PRIVMSG #flood :flood {n} end {filler}" for n in range(1, count + 1)]
+
     failures: list[str] = []
-    for run, limit in (("all", 0), ("limited", None)):
+    for run, limit, count, bursts in (("all", 0, 10000, 1), ("limited", None, 20000, 4)):
+        lines = make_lines(count)
+        size = sum(len(line) + 2 for line in lines)
+        per_burst = count // bursts
+        steps: list[str] = []
+        for burst in range(1, bursts + 1):
+            last = burst * per_burst
+            steps += [f"wait-text #flood 300 flood {last} end", f"stats after-{last}",
+                      f"save-text #flood flood-{run}-{last}.txt", f"signal burst-{run}-{burst}"]
         blaster = Blaster(ctx.work / run)
         ctx.servers.append(blaster)
         app = ctx.app(probe_script(
@@ -1011,10 +1022,7 @@ def scenario_flood(ctx) -> list[str]:
             "wait-participant #flood 20 blaster",
             "stats joined",
             f"signal joined-{run}",
-            f"wait-text #flood 300 flood {count} end",
-            f"signal shown-{run}",
-            "stats shown",
-            f"save-text #flood flood-{run}.txt",
+            *steps,
             "wait 5",
             "stats settled",
             "irc-disconnect",
@@ -1024,26 +1032,30 @@ def scenario_flood(ctx) -> list[str]:
         try:
             ctx.wait_signal(f"joined-{run}", 60)
             start = time.time()
-            waited = blaster.blast(lines)
-            ctx.wait_signal(f"shown-{run}", 320)
+            waited = 0.0
+            for burst in range(1, bursts + 1):
+                waited += blaster.blast(lines[(burst - 1) * per_burst:burst * per_burst])
+                ctx.wait_signal(f"burst-{run}-{burst}", 320)
             shown = time.time() - start
-            print(f"  flood ({run}): {count} lines ({size / 1e6:.2f} MB); the server waited {waited:.2f}s for Fadim to take them; "
-                  f"all on screen {shown:.1f}s after the first ({count / shown:.0f} lines/s)")
+            print(f"  flood ({run}): {count} lines ({size / 1e6:.2f} MB) in {bursts} burst(s); the server waited "
+                  f"{waited:.2f}s for Fadim to take them; all on screen {shown:.1f}s after the first ({count / shown:.0f} lines/s)")
         except Failure as error:
             failures.append(f"{run}: {error}")
         status, output = app.finish()
         ctx.record_app(status, output)
-        text_file = ctx.out / "app" / f"flood-{run}.txt"
-        text = text_file.read_text(encoding="utf-8") if text_file.exists() else ""
-        if limit == 0:
-            failures += [f"{run}: {f}" for f in sequence_failures(text, r"(flood) (\d+) end", {"flood": count})]
-        else:
-            failures += [f"{run}: {f}" for f in sequence_failures(text, r"(flood) (\d+) end", {"flood": count}, may_start_later=True)]
-            shown_lines = len(re.findall(r"flood \d+ end", text))
-            # The view trims in batches once it holds a tenth more than its limit of 5,000.
-            if not 5000 <= shown_lines <= 5500:
-                failures.append(f"{run}: the view holds {shown_lines} lines, not 5,000 to 5,500")
-            print(f"  flood ({run}): the view holds the last {shown_lines} lines")
+        for burst in range(1, bursts + 1):
+            last = burst * per_burst
+            text_file = ctx.out / "app" / f"flood-{run}-{last}.txt"
+            text = text_file.read_text(encoding="utf-8") if text_file.exists() else ""
+            if limit == 0:
+                failures += [f"{run}: {f}" for f in sequence_failures(text, r"(flood) (\d+) end", {"flood": last})]
+                continue
+            failures += [f"{run}, after {last}: {f}" for f in
+                         sequence_failures(text, r"(flood) (\d+) end", {"flood": last}, may_start_later=True)]
+            held = len(re.findall(r"flood \d+ end", text))
+            if not 5000 <= held <= 5500:
+                failures.append(f"{run}: after {last} lines the view holds {held}, not 5,000 to 5,500")
+            print(f"  flood ({run}): after {last} lines the view holds the last {held}")
         for line in output.splitlines():
             if line.startswith("stats "):
                 print(f"  flood ({run}): {line}")
