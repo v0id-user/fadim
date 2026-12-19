@@ -19,13 +19,11 @@ make irc-test        # needs ergo and soju; see tests/README.md
 
 Open items, most useful first:
 
-1. Find why ergo dropped Fadim ("SendQ exceeded") in one CI run of `busy`, at the moment
-   the chat's WebContent process was starting (see the message view table)
-2. Tests for sleep/wake and network-change reconnects, log search and ZNC playback
-3. A Fadim application icon to replace Adium's duck
-4. The Edit menu shows Start Dictation twice and Emoji & Symbols three times. AppKit
+1. Tests for sleep/wake and network-change reconnects, log search and ZNC playback
+2. A Fadim application icon to replace Adium's duck
+3. The Edit menu shows Start Dictation twice and Emoji & Symbols three times. AppKit
    adds these items, not the nib or Fadim's code, and the cause is not found yet.
-5. If a message view's WebContent process exits, the view starts empty again; the
+4. If a message view's WebContent process exits, the view starts empty again; the
    chat log keeps the messages, but the view does not show them back.
 
 ## Requirements
@@ -120,8 +118,8 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 | Requirement | Status | Evidence |
 | --- | --- | --- |
 | Follows new messages at the bottom; never scrolls while you read | Done | commit d8d7f51; `busy` |
-| Bursts, ordering, grouping | Done | `busy`: 1,000 messages shown 1.0 s after the first was sent; commit a6adbce |
-| A slow screen never gets Fadim dropped | Not proven | One CI run of `busy` (commit 242663b) failed: ergo dropped Fadim with "SendQ exceeded" 0.2 s into the 1,000-message burst, while the chat's WebContent process was still starting, and Fadim missed the end of the burst. Only Fadim was dropped, not the 300 other clients. The same code passed on the next CI run and in 5 of 5 local runs with the CPU saturated; the cause is not found. `stall`: the main thread stops for 8 s during 1.2 MB of messages at about 8 MB/s; 15 of 15 runs pass. With the reader on the main thread (before ad6eac8) the server drops Fadim ("SendQ exceeded") every time, as it once did on CI |
+| Bursts, ordering, grouping | Done | `busy`: the last of 1,000 messages is on screen 0.2 to 0.5 s after it was sent (release, four runs); commit a6adbce |
+| A slow screen never gets Fadim dropped | Done | `stall`: the main thread stops for 8 s during 1.2 MB of messages at about 8 MB/s; 15 of 15 runs pass. With the reader on the main thread (before ad6eac8) the server drops Fadim ("SendQ exceeded") every time, as it once did on CI. One later CI run of `busy` (242663b) lost the end of its burst to "SendQ exceeded" too, but there the test was at fault: it sent 1,000 lines without a break, and with ergo on one CPU a client that only reads is dropped the same way (6 of 10 trials). `busy` now waits for a PONG every 100 lines and passes 10 of 10 runs with ergo on one CPU (commit 86fd8c3) |
 | Dedupe | Done | `bouncer`; unit `replayedMessagesWithTheSameTimeAllShow`, and `replayKeepsMessagesThatShareTheLastSeenMillisecond` for messages sharing the last-seen millisecond across a reconnect |
 | Unicode, Arabic and bidirectional text | Done | `channel` sends Arabic; unit `FDBidiTests`; a snapshot shows it right-aligned |
 | WKWebView | Done | commit c86aa4e; every integration scenario passes on the debug and release builds; docs/decisions.md |

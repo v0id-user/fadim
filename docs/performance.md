@@ -56,20 +56,24 @@ With the legacy `WebView`, which drew inside Fadim, the same measurement gave
 ## A busy channel
 
 The `busy` scenario fills a channel with 300 members and then sends a burst of
-1,000 messages. Ranges over four runs on the release build of commit 242663b (the
-app's code is the same since 1616850), with the legacy `WebView`'s run beside them:
+1,000 messages, waiting for the server's PONG after every 100 so that ergo never
+holds more than 100 for Fadim. Ranges over four runs on the release build of
+commit 7569228 (the app's code is the same since 1616850), with the legacy
+`WebView`'s run beside them:
 
 | | WKWebView: Fadim | WKWebView: WebContent | Legacy WebView |
 | --- | --- | --- | --- |
-| 1,000 messages on screen | 0.9 to 1.3 s after the first was sent | | 1.1 to 1.2 s |
-| Footprint before joining | 50.2 to 53.4 MB | not started | 47.6 MB |
-| With 300 members | 137.0 to 145.2 MB | 0 to 9.8 MB | 140.5 MB |
-| Right after the burst | 101.3 to 148.1 MB | 56.0 to 83.0 MB | 184.1 MB |
-| Once settled | 94.9 to 103.9 MB | 39.2 to 64.9 MB | 115.0 MB |
-| CPU used for the whole run (Fadim) | 1.00 to 1.10 s | not measured | 0.98 s |
+| 1,000 messages sent | over 1.3 to 1.9 s | | at once |
+| Last message on screen | 0.2 to 0.5 s after it was sent | | 1.1 to 1.2 s after the first was sent |
+| Footprint before joining | 49.9 to 50.1 MB | not started | 47.6 MB |
+| With 300 members | 125.7 to 126.2 MB | not started | 140.5 MB |
+| Right after the burst | 77.7 to 79.9 MB | 60.2 to 86.7 MB | 184.1 MB |
+| Once settled | 76.3 to 78.4 MB | 37.9 to 54.8 MB | 115.0 MB |
+| CPU used for the whole run (Fadim) | 0.99 to 1.08 s | not measured | 0.98 s |
 
-Fadim's own process uses less memory than before, and the WebContent process
-adds 39 to 65 MB once settled: 19 to 49 MB more in all.
+Once settled, Fadim and its WebContent process use 114.5 to 131.8 MB together,
+against 115.0 MB for the legacy view. The legacy run sent its burst at once, so
+its times are not directly comparable.
 
 ## Not measured
 
