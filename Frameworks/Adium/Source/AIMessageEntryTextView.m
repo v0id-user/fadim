@@ -308,7 +308,7 @@
 		} else if (inChar == NSTabCharacter) {
 			if ([self.delegate respondsToSelector:@selector(textViewShouldTabComplete:)] &&
 				[self.delegate textViewShouldTabComplete:self]) {
-				[self complete:nil];
+				[self tabComplete];
 			} else {
 				[super keyDown:inEvent];				
 			} 
@@ -1518,6 +1518,24 @@
 }
 
 #pragma mark Autocompleting
+/*!
+ * @brief Complete the word before the insertion point, as Tab does
+ *
+ * One match goes in at once, as in other IRC clients; several open the completion list. The list waits for
+ * a key or a click before it returns, so a lone match would otherwise need a second key to go in.
+ */
+- (void)tabComplete
+{
+	NSRange range = self.rangeForUserCompletion;
+	NSInteger selected = 0;
+	NSArray *completions = (range.location != NSNotFound ? [self completionsForPartialWordRange:range indexOfSelectedItem:&selected] : nil);
+	if (completions.count == 1) {
+		[self insertCompletion:[completions objectAtIndex:0] forPartialWordRange:range movement:NSOtherTextMovement isFinal:YES];
+	} else {
+		[self complete:nil];
+	}
+}
+
 - (NSRange)rangeForUserCompletion
 {
 	NSRange completionRange = [super rangeForUserCompletion];

@@ -67,6 +67,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
 - Saved contacts are watched with MONITOR after every connect, and each channel
   is joined once
 - `/list` opens the channel list window; `/who` replies show in the chat
+- Tab puts a lone matching nick in at once; the completion list opens only when
+  several nicks match
 - Transcript search finds logs written before the index existed and rebuilds a
   damaged index
 - A transcript search typed a letter at a time no longer ends with no results:
