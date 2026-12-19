@@ -1,0 +1,166 @@
+# Progress
+
+Where Fadim stands against its goals, with the evidence for each. Read this first
+when picking the work up again. Work happens on the `fadim/modernize` branch.
+
+Status words:
+- **Done**: implemented, and an automated test or a recorded check shows it working.
+- **Done, untested**: implemented, but no automated test covers it.
+- **Partial**: some of it works; the rest is listed.
+- **Not done**: not implemented.
+
+## Resume here
+
+```bash
+make                 # build/Debug/Fadim.app
+make unit-test       # 56 tests
+make irc-test        # needs ergo and soju; see tests/README.md
+```
+
+Open items, most useful first:
+
+1. Log retention preference (not done)
+2. WKWebView message view (not done; see docs/decisions.md)
+3. Tests for sleep/wake and network-change reconnects, log search and ZNC playback
+4. A Fadim application icon to replace Adium's duck
+5. The Edit menu shows Start Dictation twice and Emoji & Symbols three times. AppKit
+   adds these items, not the nib or Fadim's code, and the cause is not found yet.
+
+## Requirements
+
+### Build and platform
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| One build command from a clean checkout | Done | `make`; no Xcode needed (`build-support/`) |
+| Native arm64 | Done | `make` builds the native architecture; `lipo -archs` on the debug app shows `arm64` |
+| Universal release build | Done, untested | `make release` sets `ARCHS=arm64 x86_64`; see docs/performance.md for the last run |
+| No Electron, no web runtime | Done | AppKit and the system WebKit only |
+| CI | See `.github/workflows` | |
+| Dependency provenance | Done | docs/dependencies.md |
+
+### Scope: IRC only
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Every non-IRC service removed with its code, UI and resources | Done | commit 3856de7 deleted 795,494 lines, libpurple and GLib included |
+| libpurple evaluated | Done | replaced by a native engine; docs/decisions.md |
+| File transfers removed | See the file transfer commit | |
+| Plugin loader, Xtras downloader, updater, help book removed | Done | commits db927e7, 3d2a412 |
+
+### Look and feel
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Adium's windows, toolbar, tabs, member list, styles, sounds, emoticons kept | Done | the snapshots each integration run saves (`<out>/<scenario>/*.png`) |
+| No flattening or monochrome redesign in dark mode | Done | `NSRequiresAquaSystemAppearance`; snapshots taken in dark mode show the light Aqua windows |
+| Fadim's name in menus and the About box | Done | `channel` scenario checks the menus; About box snapshot |
+| Application icon | Not done | still Adium's duck |
+
+### IRC
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Several networks at once | Done, untested | each account has its own session; no test runs two at once |
+| Channels and private messages | Done | `channel` |
+| Topics | Done | `channel` (`/topic`), `untrusted` (markup in topics) |
+| Modes and ops | Done | `channel` (`+o`); unit `tracksMembersModesNicksAndQuits` |
+| Nick changes and collisions | Done | `channel` (`/nick`); unit `nickCollisionDuringRegistrationTriesAnotherNick` |
+| Nick completion | Done, untested | Adium's Tab completion in `AIMessageViewController` |
+| Highlights | Done | `channel`: a message with your nick raises a notification, one without does not |
+| Away | Done | AWAY sent once on connect (commit 9a4436a); `away-notify` requested |
+| WHOIS | Done | unit `whoisRepliesAreCollected` |
+| WHO | Partial | `/who` goes to the server and replies show as info lines; no dedicated view |
+| CTCP with privacy controls | Done | unit `ctcpRepliesFollowPrivacySettings`, `ctcpRepliesAreRateLimited`; VERSION and TIME off by default |
+| Channel list | Done, untested | `/list` and the channel list window (`FDIRCChannelListWindowController`) |
+| Autojoin | Done, untested | bookmarked channels join on connect (Adium bookmarks) |
+| NickServ and ChanServ | Partial | NickServ password kept in the Keychain and sent when asked (`AIIRCServicesPasswordPlugin`); SASL preferred; `/ns`, `/cs` pass to the server; no test |
+| Custom commands on connect | Done, untested | account option, run by `ESIRCAccount` after registration |
+| Formatting and colors | Done | unit `FDIRCFormattingTests`; `channel` shows a bold and colored message without its control codes |
+| Auto-reconnect | Done, untested | Adium reconnects after errors; network path changes close and reconnect (`FDIRCConnection`); sleep and wake (`ESAccountNetworkConnectivityPlugin`) |
+| Join, part and quit visibility | Done, untested | per-chat toggle stored as `HideJoinLeave-<chat>` |
+| Flood protection | Done | unit `queuedLinesAreSentBeforeQuit`; 5 lines, then one each 0.5 s |
+| DCC | Not done | offers are refused (`dccOffersAreRefused`) |
+
+### IRCv3
+
+Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
+
+| Capability | Status | Evidence |
+| --- | --- | --- |
+| CAP negotiation, cap-notify | Done | unit `registersWithCapabilitiesAndEndsNegotiation` |
+| SASL PLAIN | Done | `sasl`; unit tests for failure and no fallback |
+| SASL EXTERNAL | Partial | engine supports it; no setting to choose a client certificate |
+| message-tags, server-time, batch, msgid | Done | `bouncer`; unit `historyBatchIsMarkedAndDeduplicated` |
+| account-tag, account-notify, extended-join, away-notify, chghost, setname | Done | requested and parsed; unit `tracksMembersModesNicksAndQuits` covers joins and quits |
+| multi-prefix, userhost-in-names | Done | requested; `channel` checks the op flag after `+o` |
+| echo-message | Done | unit `echoOfOwnMessageIsDroppedButOtherClientsShow` |
+| MONITOR | Done, untested | `/monitor`; contact online state |
+| chathistory | Done | `bouncer` (soju); unit `requestsHistoryAfterJoining` |
+| read markers | Done | unit `readMarkerAndTypingEvents` |
+| replies, typing | Done | client tags; unit `readMarkerAndTypingEvents` covers typing |
+| multiline | Done | unit `multilineBatchBecomesOneMessage`, `sendingMultipleLinesUsesBatchWithMultiline` |
+| STS | Not done | |
+
+### Bouncers
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| soju playback with timestamps and no duplicates | Done | `bouncer` |
+| No notifications during playback | Done | `bouncer`: a replayed mention does not notify, a live one does |
+| ZNC playback | Done, untested | unit `zncPlaybackIsUsedOnlyWithoutChathistory`; ZNC itself not tested |
+
+### Message view
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Follows new messages at the bottom; never scrolls while you read | Done | commit d8d7f51; `busy` |
+| Bursts, ordering, grouping | Done | `busy`: 1,000 messages shown 1.0 s after the first was sent; commit a6adbce |
+| Dedupe | Done | `bouncer`; unit `replayedMessagesWithTheSameTimeAllShow` |
+| Unicode, Arabic and bidirectional text | Done | `channel` sends Arabic; unit `FDBidiTests`; a snapshot shows it right-aligned |
+| WKWebView | Not done | docs/decisions.md |
+
+### History
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Local logging | Done | `channel` reads the log files |
+| Log search | Done, untested | Adium's log viewer with SearchKit |
+| Retention preference | Not done | |
+| Long URLs | Done, untested | AutoHyperlinks |
+
+### Security
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| TLS with validation, nothing accepted silently | Done | `tls-trust` |
+| Keychain, apart from Adium's | Done | protocol code `FdIM` (commit ab6c306) |
+| Untrusted HTML and JavaScript shown as text | Done | `untrusted` |
+| Safe link handling | Done | `FDIRCLinkTests`, `untrusted` |
+| CTCP privacy | Done | see IRC |
+| Private log and settings permissions | Done | `channel` checks 0700 and 0600 |
+| No update endpoints, analytics or signing identities | Done | Sparkle and feeds removed; ad hoc signing; docs/security.md |
+| Risks documented | Done | docs/security.md |
+
+### Identity
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Own name, bundle identifier and support folder | Done | `io.github.v0id-user.fadim`, `~/Library/Application Support/Fadim` |
+| Never touches Adium's data | Done | separate folder, preferences, Keychain code and debug logs |
+| Migration from Adium | Not done | Fadim imports nothing; Adium's data stays as it is |
+| Attribution, licenses, no implied affiliation | Done | README, About box, Credits.rtf, License.txt |
+
+### Performance
+
+See docs/performance.md.
+
+## Things to know
+
+- `make` does not delete files from the bundle that were removed from the
+  repository. `make clean` before measuring or packaging.
+- `make` decides by file times with one-second precision. A file restored within
+  the same second as its object file is not rebuilt; touch it.
+- The compiled nibs cannot be rebuilt without Xcode. Change them in code where
+  possible; docs/dependencies.md lists them.
+- `UnitTests/` and `ChangeLogs/` are Adium's and are not built or used.

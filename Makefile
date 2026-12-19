@@ -6,7 +6,7 @@
 #   make               debug build of build/Debug/Fadim.app (native architecture)
 #   make release       optimized universal (arm64 + x86_64) build in build/Release
 #   make run           build and launch the debug app
-#   make test          unit and integration tests (see Tests/README.md)
+#   make test          unit and integration tests (see tests/README.md)
 #   make clean         remove build/
 #
 # Variables: CONFIG=Debug|Release, ARCHS="arm64 x86_64", SIGN_IDENTITY=-

@@ -1,9 +1,8 @@
 # Tests.
 #
-#   make test          unit tests, then the UI smoke test against the built app
+#   make test          unit tests, then the integration tests
 #   make unit-test     protocol, formatting and parsing tests (no network, no UI)
-#   make ui-test       launch Fadim.app in a throwaway home and check its windows
-#   make irc-test      integration tests against local IRC servers (see tests/README.md)
+#   make irc-test      Fadim.app against IRC servers on 127.0.0.1 (see tests/README.md)
 
 TEST_DIR   := $(BUILD)/tests
 UNIT_SRCS  := $(wildcard tests/unit/*.m) tests/support/FDTest.m $(wildcard Source/IRC/*.m)
@@ -12,7 +11,7 @@ UNIT_MRC_SRCS := $(AIU_DIR)/Source/AIBidiAdditions.m
 UNIT_BIN   := $(TEST_DIR)/unit-tests
 PROBE      := $(TEST_DIR)/FDUIProbe.dylib
 
-.PHONY: unit-test ui-test irc-test
+.PHONY: unit-test irc-test
 
 TEST_CFLAGS := $(ARCHFLAGS) -isysroot $(SDK) -mmacosx-version-min=$(DEPLOYMENT_TARGET) -g -O0 \
 	-Wall -Wno-nonnull -Werror=objc-method-access -ISource/IRC -Itests/support -I$(AIU_DIR)/Source
@@ -36,10 +35,7 @@ $(PROBE): tests/support/FDUIProbe.m
 unit-test: $(UNIT_BIN)
 	@$(UNIT_BIN)
 
-ui-test: app $(PROBE)
-	@tests/run-ui.sh $(APP) $(abspath $(PROBE)) tests/ui/smoke.probe $(abspath $(TEST_DIR))/ui-smoke 60
-
 irc-test: app $(PROBE)
 	@tests/integration/run.sh $(APP) $(abspath $(PROBE)) $(abspath $(TEST_DIR))/irc
 
-test: unit-test ui-test
+test: unit-test irc-test

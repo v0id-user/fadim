@@ -1,0 +1,42 @@
+# Changes from Adium
+
+Fadim starts from Adium 1.5.10.4 and its repository. What is different:
+
+## Gone
+
+- Every service but IRC: AIM, ICQ, XMPP and Google Talk, Yahoo!, MSN, Twitter,
+  Facebook, MySpace, and the rest, with libpurple and GLib
+- File transfers, OTR encryption, the Address Book integration
+- The Sparkle updater, Growl, the help book, the Xtras web downloader and the
+  `.AdiumPlugin` loader
+- Contact authorization requests (IRC has none)
+- Menu items for updates, donations, forums and feedback
+
+## New
+
+- A native IRC engine with IRCv3 support: tags, batches, server-time, SASL,
+  account and away notifications, extended join, echo-message, MONITOR,
+  chathistory, read markers, multiline messages, typing and reply tags
+- Bouncer support for soju and ZNC, with history replay that shows each message
+  once, in order, without alerts
+- TLS through Network.framework; untrusted certificates stop the connection
+  and can be trusted one at a time by fingerprint
+- Reconnection when the network path changes
+- Notifications through Notification Center
+- `irc://` and `ircs://` links parsed strictly; Fadim becomes the default IRC
+  app only when asked
+- CTCP VERSION and TIME replies off by default
+- Private permissions on the settings and logs folder
+- Builds with `make` and the Command Line Tools, native on Apple silicon
+- Unit and integration tests
+
+## Changed
+
+- Name, bundle identifier, Application Support folder, Keychain items and debug
+  log folder are Fadim's own; Fadim never touches Adium's data
+- The app keeps Adium's light appearance in dark mode
+- Long runs of messages from one person stay visible (WebKit stopped drawing
+  past about 500 nested messages)
+- The chat follows new messages only while you are at the bottom; scrolling up
+  to read is never interrupted
+- Messages typed just before quitting are sent instead of dropped

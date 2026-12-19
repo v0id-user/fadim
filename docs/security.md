@@ -1,0 +1,101 @@
+# Security
+
+What Fadim does to protect you, and what it does not. Each point names the code
+or test that backs it.
+
+## Connections
+
+- TLS is on by default for new accounts (port 6697). The engine uses
+  Network.framework with the system's trust evaluation (`Source/IRC/FDIRCConnection.m`).
+- A certificate the system does not trust stops the connection at once and shows
+  an alert with the certificate. Nothing is sent before you decide. Trust and
+  Connect pins that certificate's SHA-256 fingerprint to the account; any other
+  untrusted certificate is refused again. Tested by the `tls-trust` integration
+  scenario.
+- You can turn TLS off per account. Then everything, passwords included, travels
+  in clear text. Fadim does not warn about this beyond the setting itself.
+- IRCv3 STS (a server telling clients to always use TLS) is not implemented.
+- SASL PLAIN is supported. With authentication set to SASL, a failed login
+  disconnects instead of falling back to a server password (unit tests
+  `requiredSASLNeverFallsBackToPass`, `failedSASLDisconnectsWithAuthenticationError`).
+  The engine also knows SASL EXTERNAL, but Fadim has no setting to choose a client
+  certificate, so it cannot be used yet.
+- Outgoing lines are rate limited (5 at once, then one every half second) so the
+  server does not disconnect you for flooding. CTCP replies have their own limit
+  (`ctcpRepliesAreRateLimited`).
+
+## Passwords
+
+- Account passwords are kept in your login Keychain as internet passwords with the
+  protocol code `FdIM`. Adium uses `AdIM`, so the two apps never read or
+  overwrite each other's items (`Source/AdiumPasswords.m`).
+- Passwords never reach the debug log: `PASS`, `AUTHENTICATE` and similar lines
+  are logged as `<redacted>` (`passwordsNeverReachTheLog`).
+- When NickServ asks you to identify, Fadim can keep that password in the
+  Keychain and send it for you. A password you type yourself, as in
+  `/msg NickServ IDENTIFY …`, is a message like any other: it shows in the chat
+  and is written to the chat log.
+
+## What other people send you
+
+- Messages, topics, nicks and notices are IRC text, not HTML. They are escaped
+  before they reach the message view, so markup, scripts and `javascript:` links
+  show as text. IRC colors and formatting codes become styled text. Tested by the
+  `untrusted` scenario, which sends HTML, `<script>`, an `onerror` image and a
+  `javascript:` link in messages and in a topic.
+- Web addresses in messages become links. Clicking one opens it in your browser;
+  Fadim never loads a page or a preview itself.
+- `irc://` and `ircs://` links, from a chat or from another app, are parsed
+  strictly (`Source/IRC/FDIRCLink.m`): a target or key with spaces, control
+  characters or commas is refused, so a link cannot smuggle a second IRC command.
+  They are opened by Fadim itself. Tested by `FDIRCLinkTests` and the
+  `untrusted` scenario.
+- The message view does not send cookies, and it loads nothing from the
+  network, only files from the app and your Xtras. Message styles that
+  link to web fonts or images get none of them.
+- Other people's DCC offers (file transfers and direct chats) are refused
+  without connecting (`dccOffersAreRefused`).
+- Fadim answers CTCP PING and CLIENTINFO. VERSION (which tells others you use
+  Fadim) and TIME (which tells them your time zone) are off unless you turn them
+  on in the account's options (`ctcpRepliesFollowPrivacySettings`).
+- Notifications show the sender and the message text on your screen, including
+  the lock screen if your system settings allow it. Replayed bouncer history
+  raises none.
+
+## What runs inside Fadim
+
+- Fadim loads no code plugins. Adium's `.AdiumPlugin` loader is removed.
+- Xtras are still installed by opening them: message styles, emoticons, sounds,
+  icons and contact list themes. A message style is HTML, CSS and JavaScript, and
+  its JavaScript runs in the message view, so install message styles only from
+  sources you trust. The view's bridge to native code is limited to logging,
+  zooming an image and noting that the page has loaded.
+- AppleScript: Fadim can be scripted like Adium, and scripts in
+  `~/Library/Application Support/Fadim/Scripts` run when you type their keywords.
+  Both need you to put them there.
+- The message view is the legacy `WebView`, which is deprecated. It runs in
+  Fadim's own process, not in a separate sandboxed web process as `WKWebView`
+  would. See [decisions.md](decisions.md).
+
+## Data on disk
+
+- Settings, chat logs and the contact list live in
+  `~/Library/Application Support/Fadim`. The folder is reset to mode 0700 at
+  each launch and log files are written 0600. Tested by the `channel` scenario.
+- The debug log (`~/Library/Logs/Fadim Debug`) is kept by debug builds, and by
+  release builds only when the hidden `AIEnableDebugLogging` default is set. It
+  contains the IRC traffic, message text included, with passwords redacted.
+- Fadim never reads or writes Adium's folder, preferences, Keychain items or
+  logs. It does not import anything from Adium.
+
+## The app itself
+
+- Fadim makes no network connections of its own: no updater, no analytics, no
+  crash reporter, no web lookups. The only connections are to the IRC servers you
+  configure and to pages you choose to open.
+- `make` signs the app ad hoc: no Developer ID, no notarization and no hardened
+  runtime, because the hardened runtime's library validation refuses an ad hoc
+  app's own frameworks. macOS cannot tell you who built such a copy, so build it
+  yourself or get it from a source you trust. `make SIGN_IDENTITY="Developer ID
+  Application: …"` signs with a real identity and turns the hardened runtime on.
+- The app is not sandboxed.

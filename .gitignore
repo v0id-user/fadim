@@ -7,13 +7,6 @@ syntax: glob
 *.xcuserdatad
 build
 Icon*
-Docs
-Dependencies/build
-Dependencies/source
-Dependencies/Frameworks
-Dependencies/build.log
-Dependencies/error.log
-Dependencies/framework_maker/*.pyc
 
 Resources/af/LC_MESSAGES
 Resources/af/LC_MESSAGES
