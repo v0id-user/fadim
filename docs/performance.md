@@ -40,26 +40,36 @@ CPU.
 ## Idle
 
 Connected to a local ergo server and sitting in one channel with one other
-member, after 10 s to settle, then 60 s with no traffic:
+member, after 10 s to settle, then 60 s with no traffic. The message view draws
+in a WebContent process of its own, so its memory is counted apart. Measured on
+the release build of commit 242663b:
 
 | | Run 1 | Run 2 |
 | --- | --- | --- |
-| CPU | 0.03% of one core | 0.05% of one core |
-| Memory footprint | 64.4 MB | 65.7 MB |
+| CPU (Fadim) | 0.15% of one core | 0.05% of one core |
+| Memory footprint, Fadim | 67.6 MB | 61.3 MB |
+| Memory footprint, WebContent | 16.3 MB | 15.4 MB |
+
+With the legacy `WebView`, which drew inside Fadim, the same measurement gave
+64.4 and 65.7 MB in all, and 0.03% and 0.05% of one core.
 
 ## A busy channel
 
 The `busy` scenario fills a channel with 300 members and then sends a burst of
-1,000 messages.
+1,000 messages. Ranges over four runs on the release build of commit 242663b (the
+app's code is the same since 1616850), with the legacy `WebView`'s run beside them:
 
-| | |
-| --- | --- |
-| 1,000 messages on screen | 1.1 to 1.2 s after the first was sent |
-| Footprint before joining | 47.6 MB |
-| With 300 members | 140.5 MB |
-| Right after the burst | 184.1 MB |
-| Once settled | 115.0 MB |
-| CPU used for the whole run | 0.98 s |
+| | WKWebView: Fadim | WKWebView: WebContent | Legacy WebView |
+| --- | --- | --- | --- |
+| 1,000 messages on screen | 0.9 to 1.3 s after the first was sent | | 1.1 to 1.2 s |
+| Footprint before joining | 50.2 to 53.4 MB | not started | 47.6 MB |
+| With 300 members | 137.0 to 145.2 MB | 0 to 9.8 MB | 140.5 MB |
+| Right after the burst | 101.3 to 148.1 MB | 56.0 to 83.0 MB | 184.1 MB |
+| Once settled | 94.9 to 103.9 MB | 39.2 to 64.9 MB | 115.0 MB |
+| CPU used for the whole run (Fadim) | 1.00 to 1.10 s | not measured | 0.98 s |
+
+Fadim's own process uses less memory than before, and the WebContent process
+adds 39 to 65 MB once settled: 19 to 49 MB more in all.
 
 ## Not measured
 
