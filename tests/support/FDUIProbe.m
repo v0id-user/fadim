@@ -21,7 +21,18 @@
  *
  * IRC commands (they drive the app's own objects, as a user's clicks would reach them):
  *   debug-log                         write Fadim's debug log under the test home's Library/Logs
- *   irc-account <nick> <host> <port>  create an IRC account and keep it for the commands below
+ *   irc-account <nick> <host> <port>  create an IRC account, enabled by irc-connect, for the commands below
+ *   irc-use <nick>                    use the account for that nick (made in this run, or kept from the last)
+ *   simulate-sleep / simulate-wake    post the notifications Fadim gets when the Mac goes to sleep and wakes
+ *                                     (simulated: the Mac does not sleep)
+ *   simulate-unreachable <host> / simulate-reachable <host>
+ *                                     tell the accounts the system's reachability check says the host went or
+ *                                     came back (simulated: the network does not change)
+ *   simulate-path-lost / simulate-path-back
+ *                                     tell the account's connection its network path became unusable or usable,
+ *                                     as Network.framework does on a Wi-Fi or VPN change (simulated)
+ *   expect-connection-same / keep-connection
+ *                                     remember the account's current connection, then fail if it changed
  *   irc-pref <key>=<value>            set an account preference; "@int:5", "@bool:1" or a string
  *   irc-password <password>           give the account a password for this run only (no Keychain)
  *   irc-connect / irc-disconnect      bring the account online or offline
@@ -100,6 +111,11 @@
 @interface NSObject (FDProbeAdium)
 - (void)handleURLEvent:(NSAppleEventDescriptor *)event withReplyEvent:(NSAppleEventDescriptor *)replyEvent;
 - (id)accountController;
+- (id)componentLoader;
+- (id)preferenceForKey:(NSString *)key group:(NSString *)group;
+- (NSArray *)accounts;
+- (id)pluginWithClassName:(NSString *)className;
++ (id)defaultMonitor;
 - (id)chatController;
 - (id)interfaceController;
 - (id)contactAlertsController;
@@ -127,6 +143,7 @@
 - (NSString *)UID;
 - (id)valueForProperty:(NSString *)key;
 - (void)setEnabled:(BOOL)enabled;
+- (BOOL)enabled;
 - (id)preferenceController;
 - (void)openPreferencesToCategoryWithIdentifier:(NSString *)identifier;
 + (NSString *)logBasePath;
@@ -320,6 +337,9 @@ static void FDSnapshot(NSString *name)
 
 
 static id gAccount;
+static NSMutableDictionary<NSString *, id> *gAccounts;
+/// The connection each account had at keep-connection, by account UID.
+static NSMutableDictionary<NSString *, id> *gKeptConnections;
 static NSString *gKeptText;
 static NSArray<NSNumber *> *gKeptMarks;
 static double gKeptScrollY;
@@ -562,11 +582,48 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		NSArray *w = FDWords(argument, 2);
 		id service = [[adium accountController] firstServiceWithServiceID:@"IRC"];
 		gAccount = [[adium accountController] createAccountWithService:service UID:w[0]];
+		if (!gAccounts) gAccounts = [NSMutableDictionary dictionary];
+		if (gAccount) gAccounts[w[0]] = gAccount;
 		[gAccount setPreference:w[1] forKey:@"Connect Host" group:@"Account Status"];
 		[gAccount setPreference:@([w[2] integerValue]) forKey:@"Connect Port" group:@"Account Status"];
+		// Enabled by irc-connect, not here: an enabled account takes on the current status and connects at
+		// once, and the keychain lookup that starts would replace the password irc-password gives it.
 		[[adium accountController] addAccount:gAccount];
-		[gAccount setEnabled:YES];
 		if (!gAccount) FDFail(@"could not create an IRC account");
+	} else if ([command isEqualToString:@"irc-use"]) {
+		id found = gAccounts[argument];
+		for (id account in [[adium accountController] accounts]) {
+			if (!found && [[account UID] isEqualToString:argument]) found = account;
+		}
+		if (found) gAccount = found;
+		else FDFail([@"no account for " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"simulate-sleep"] || [command isEqualToString:@"simulate-wake"]) {
+		// The names AISleepNotification posts on the system's power events.
+		[[NSNotificationCenter defaultCenter] postNotificationName:[command isEqualToString:@"simulate-sleep"] ? @"AISystemWillSleep_Notification"
+		                                                                                                       : @"AISystemDidWake_Notification"
+		                                                    object:nil];
+	} else if ([command isEqualToString:@"simulate-unreachable"] || [command isEqualToString:@"simulate-reachable"]) {
+		id plugin = [[adium componentLoader] pluginWithClassName:@"ESAccountNetworkConnectivityPlugin"];
+		id monitor = [objc_getClass("AIHostReachabilityMonitor") defaultMonitor];
+		SEL selector = [command isEqualToString:@"simulate-reachable"] ? NSSelectorFromString(@"hostReachabilityMonitor:hostIsReachable:")
+		                                                              : NSSelectorFromString(@"hostReachabilityMonitor:hostIsNotReachable:");
+		if (![plugin respondsToSelector:selector]) { FDFail(@"no network connectivity plugin"); return YES; }
+		((void (*)(id, SEL, id, id))objc_msgSend)(plugin, selector, monitor, argument);
+	} else if ([command isEqualToString:@"simulate-path-lost"] || [command isEqualToString:@"simulate-path-back"]) {
+		id connection = [[gAccount valueForKey:@"session"] valueForKey:@"connection"];
+		SEL selector = NSSelectorFromString(@"viabilityChanged:");
+		if (![connection respondsToSelector:selector]) { FDFail(@"the account has no connection"); return YES; }
+		((void (*)(id, SEL, BOOL))objc_msgSend)(connection, selector, [command isEqualToString:@"simulate-path-back"]);
+	} else if ([command isEqualToString:@"keep-connection"]) {
+		id connection = [[gAccount valueForKey:@"session"] valueForKey:@"connection"];
+		if (!connection) { FDFail(@"the account has no connection to keep"); return YES; }
+		if (!gKeptConnections) gKeptConnections = [NSMutableDictionary dictionary];
+		gKeptConnections[[gAccount UID]] = connection;
+	} else if ([command isEqualToString:@"expect-connection-same"]) {
+		id connection = [[gAccount valueForKey:@"session"] valueForKey:@"connection"];
+		id kept = gKeptConnections[[gAccount UID]];
+		if (!kept) FDFail([@"keep-connection was not used for " stringByAppendingString:[gAccount UID]]);
+		else if (!connection || connection != kept) FDFail([[gAccount UID] stringByAppendingString:@"'s connection changed"]);
 	} else if ([command isEqualToString:@"debug-log"]) {
 		BOOL *enabled = (BOOL *)dlsym(RTLD_DEFAULT, "AIDebugLoggingEnabled");
 		if (enabled) *enabled = YES;
@@ -580,6 +637,7 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		[gAccount setPasswordTemporarily:argument];
 	} else if ([command isEqualToString:@"irc-connect"]) {
 		FDCountEvents();
+		if (![gAccount enabled]) [gAccount setEnabled:YES];
 		[gAccount setShouldBeOnline:YES];
 	} else if ([command isEqualToString:@"irc-disconnect"]) {
 		[gAccount setShouldBeOnline:NO];

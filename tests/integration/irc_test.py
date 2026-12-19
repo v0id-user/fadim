@@ -23,6 +23,7 @@ import re
 import selectors
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -273,9 +274,9 @@ class Blaster:
 
 
 class Ergo:
-    def __init__(self, work: Path):
+    def __init__(self, work: Path, name: str = "ergo"):
         self.binary = find_tool("ergo")
-        self.dir = work / "ergo"
+        self.dir = work / name
         self.port = free_port()
         self.tls_port = free_port()
         self.proc: subprocess.Popen | None = None
@@ -311,6 +312,136 @@ class Ergo:
         if self.proc:
             self.proc.terminate()
             self.proc.wait(10)
+
+
+class FaultProxy:
+    """A TCP relay between Fadim and a server, to break the connection the ways networks and servers
+    do: cut every open connection at once, reset each new connection as soon as it opens, or stop
+    listening so connections are refused. It records when each connection opened and the most that
+    were open at once, so a test can check the reconnect timing and that Fadim never holds two."""
+
+    def __init__(self, work: Path, name: str, upstream_port: int):
+        self.dir = work / name
+        self.dir.mkdir(parents=True)
+        self.upstream_port = upstream_port
+        self.port = free_port()
+        self.lock = threading.Lock()
+        self.pairs: list[list[socket.socket]] = []
+        self.opened: list[float] = []
+        self.open_now = 0
+        self.most_open = 0
+        self.resetting = False
+        self.listeners: list[socket.socket] = []
+        self.log = (self.dir / "proxy.log").open("w", encoding="utf-8")
+        self.listen()
+
+    def note(self, text: str) -> None:
+        with self.lock:
+            self.log.write(f"{time.time():.3f} {text}\n")
+            self.log.flush()
+
+    def listen(self) -> None:
+        """Accept connections (again). IPv4 only: a client that tries ::1 first is refused there at once."""
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", self.port))
+        listener.listen(16)
+        # A short timeout, so a listener taken away by refuse() is noticed and closed.
+        listener.settimeout(0.2)
+        with self.lock:
+            self.listeners.append(listener)
+        threading.Thread(target=self._accept, args=(listener,), daemon=True).start()
+        self.note("listening")
+
+    def refuse(self) -> None:
+        """Stop listening: new connections are refused, as by a server that is down."""
+        with self.lock:
+            self.listeners = []
+        self.note("refusing")
+
+    def _accept(self, listener: socket.socket) -> None:
+        while True:
+            with self.lock:
+                listening = listener in self.listeners
+            if not listening:
+                listener.close()
+                return
+            try:
+                client, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            client.settimeout(None)
+            with self.lock:
+                self.opened.append(time.time())
+                resetting = self.resetting
+            if resetting:
+                client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                client.close()
+                self.note("reset a new connection")
+                continue
+            try:
+                upstream = socket.create_connection(("127.0.0.1", self.upstream_port), timeout=10)
+                upstream.settimeout(None)
+            except OSError:
+                client.close()
+                continue
+            pair = [client, upstream]
+            ended = threading.Event()
+            with self.lock:
+                self.pairs.append(pair)
+                self.open_now += 1
+                self.most_open = max(self.most_open, self.open_now)
+                open_now = self.open_now
+            self.note(f"relaying a connection ({open_now} open)")
+            for source, sink in ((client, upstream), (upstream, client)):
+                threading.Thread(target=self._pump, args=(source, sink, pair, ended), daemon=True).start()
+
+    def _pump(self, source: socket.socket, sink: socket.socket, pair: list[socket.socket], ended: threading.Event) -> None:
+        try:
+            while True:
+                data = source.recv(65536)
+                if not data:
+                    break
+                sink.sendall(data)
+        except OSError:
+            pass
+        with self.lock:
+            if ended.is_set():
+                return
+            ended.set()
+            self.open_now -= 1
+            self.pairs = [p for p in self.pairs if p is not pair]
+            open_now = self.open_now
+        for sock in pair:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+        self.note(f"a connection ended ({open_now} open)")
+
+    def cut(self) -> None:
+        """End every open connection, as a server restart or a dropped link does."""
+        with self.lock:
+            pairs = list(self.pairs)
+        for pair in pairs:
+            for sock in pair:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        self.note(f"cut {len(pairs)} connection(s)")
+
+    def attempts_since(self, start: float) -> list[float]:
+        with self.lock:
+            return [t for t in self.opened if t >= start]
+
+    def stop(self) -> None:
+        self.refuse()
+        self.cut()
+        self.log.close()
 
 
 class Soju:
@@ -652,7 +783,6 @@ def scenario_sasl(ctx) -> list[str]:
     status, output = app.finish()
     ctx.record_app(status, output)
     return failures
-
 
 def scenario_bouncer(ctx) -> list[str]:
     """Through soju: messages missed while disconnected are replayed once, in order, without alerts."""
@@ -1297,6 +1427,234 @@ def scenario_recovery(ctx) -> list[str]:
         failures += [f"{channel} ({STYLES[i]}): {problem}" for problem in problems]
     return failures
 
+def register_account(ctx, port: int, nick: str, password: str) -> None:
+    """Registers an account on ergo with NickServ, for SASL, and leaves the nick free."""
+    owner = ctx.peer(nick, port)
+    owner.send(f"PRIVMSG NickServ :REGISTER {password}")
+    owner.expect(lambda l: "NickServ" in l and ("registered" in l.lower() or "created" in l.lower()), f"{nick} account registration")
+    owner.close()
+
+
+def scenario_reconnect(ctx) -> list[str]:
+    """Two networks, each reached through a relay that breaks the connection on purpose. Network one
+    is cut, then resets every new connection for 22 s, then refuses connections for 12 s; then the
+    Mac's sleep and wake, the host becoming unreachable, and the network path going away are
+    simulated. After each, Fadim must come back with the same nick logged in by SASL, rejoin its
+    channel with its topic and members, and show the lines sent while it was away (from the
+    server's history) and after, each once and in order, never holding two connections at once.
+    Reconnect attempts must back off. Network two must not notice anything but the sleep."""
+    one = ctx.ergo("ergo-one")
+    two = ctx.ergo("ergo-two")
+    register_account(ctx, one.port, "fadimone", "one-pass-1")
+    register_account(ctx, two.port, "fadimtwo", "two-pass-1")
+    time.sleep(1)
+    relay_one = FaultProxy(ctx.work, "relay-one", one.port)
+    relay_two = FaultProxy(ctx.work, "relay-two", two.port)
+    ctx.servers += [relay_one, relay_two]
+    peera = ctx.peer("peera", one.port)
+    peera.send("JOIN #one")
+    peera.expect(lambda l: " 366 peera #one " in l, "peera in #one")
+    peera.send("TOPIC #one :Topic of one")
+    peera.expect(lambda l: " TOPIC #one " in l, "#one topic set")
+    peerb = ctx.peer("peerb", two.port)
+    peerb.send("JOIN #two")
+    peerb.expect(lambda l: " 366 peerb #two " in l, "peerb in #two")
+
+    def back_on_one(n: int, words: str) -> list[str]:
+        # The next fault waits until the driver has checked this one from the server's side.
+        return ["irc-use fadimone", "wait-online 90", "wait-participant #one 30 peera",
+                f"wait-text #one 30 {words} 3 end", "expect-topic #one Topic of one", f"signal one-up-{n}",
+                f"wait-file 60 checked-{n}"]
+
+    steps = [
+        f"irc-account fadimone 127.0.0.1 {relay_one.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-pref IRC:Authentication=@int:2",
+        "irc-password one-pass-1",
+        # A host name, not 127.0.0.1, so the two networks are told apart by host.
+        f"irc-account fadimtwo localhost {relay_two.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-pref IRC:Authentication=@int:2",
+        "irc-password two-pass-1",
+        "irc-use fadimone", "irc-connect",
+        "irc-use fadimtwo", "irc-connect",
+        "irc-use fadimone", "wait-online 20", "irc-join #one", "wait-participant #one 20 peera",
+        "irc-use fadimtwo", "wait-online 20", "irc-join #two", "wait-participant #two 20 peerb",
+        "signal joined",
+        "wait-text #one 20 before 3 end", "wait-text #two 20 calm 3 end",
+        "irc-use fadimtwo", "keep-connection",
+        # 1. The server side cuts the connection.
+        "irc-use fadimone", "signal ready-cut",
+        "wait-offline 20", "signal one-down-1",
+        *back_on_one(1, "gap"),
+        "wait-text #one 30 after 3 end",
+        "irc-use fadimtwo", "expect-connection-same", "wait-text #two 30 calm 6 end",
+        # 2. Every new connection is reset as it opens, for 22 s.
+        "irc-use fadimone", "signal ready-reset",
+        "wait-offline 20", "signal one-down-2",
+        *back_on_one(2, "lost"),
+        # 3. Connections are refused, for 12 s.
+        "signal ready-refuse",
+        "wait-offline 20", "signal one-down-3",
+        *back_on_one(3, "down"),
+        # 4. The Mac sleeps and wakes (simulated).
+        "signal ready-sleep", "wait-file 20 sleep",
+        "simulate-sleep",
+        "irc-use fadimone", "wait-offline 20", "irc-use fadimtwo", "wait-offline 20",
+        "signal asleep", "wait-file 30 wake",
+        "simulate-wake",
+        *back_on_one(4, "night"),
+        "irc-use fadimtwo", "wait-online 90", "wait-participant #two 30 peerb", "wait-text #two 30 dark 3 end",
+        "signal two-up-4", "wait-file 60 checked-two-4",
+        # 5. The system says the first network's host is unreachable, then reachable (simulated).
+        "irc-use fadimtwo", "keep-connection",
+        "simulate-unreachable 127.0.0.1",
+        "irc-use fadimone", "wait-offline 20", "signal one-down-5", "wait-file 30 reachable",
+        "simulate-reachable 127.0.0.1",
+        *back_on_one(5, "away"),
+        "irc-use fadimtwo", "expect-connection-same", "wait-text #two 30 calm 9 end",
+        # 6. The network path goes away for 3 s, less than the grace period: the connection stays.
+        "irc-use fadimone", "keep-connection",
+        "simulate-path-lost", "wait 3", "simulate-path-back", "wait 22",
+        "expect-connection-same",
+        # 7. The network path goes away and stays away: the connection is given up for a new one.
+        "simulate-path-lost",
+        "wait-offline 40", "signal one-down-7",
+        *back_on_one(7, "path"),
+        "irc-use fadimtwo", "expect-connection-same",
+        "save-text #one reconnect-one.txt", "save-text #two reconnect-two.txt",
+        "irc-use fadimone", "irc-disconnect", "wait-offline 10",
+        "irc-use fadimtwo", "irc-disconnect", "wait-offline 10",
+    ]
+    app = ctx.app(probe_script(*steps), limit=600)
+
+    failures: list[str] = []
+
+    def say(peer: Peer, channel: str, word: str, numbers: range) -> None:
+        for n in numbers:
+            peer.send(f"PRIVMSG {channel} :{word} {n} end")
+
+    def logged_in(peer: Peer, nick: str, when: str) -> None:
+        start = peer.mark()
+        peer.send(f"WHOIS {nick}")
+        peer.expect(lambda l: f" 330 {peer.nick} {nick} {nick} " in l, f"{nick} logged in by SASL {when}", timeout=10, start=start)
+
+    def until(moment: float) -> None:
+        time.sleep(max(0.0, moment - time.time()))
+
+    try:
+        ctx.wait_signal("joined", 60)
+        say(peera, "#one", "before", range(1, 4))
+        say(peerb, "#two", "calm", range(1, 4))
+
+        # 1. Cut.
+        ctx.wait_signal("ready-cut", 60)
+        relay_one.cut()
+        ctx.wait_signal("one-down-1", 30)
+        say(peera, "#one", "gap", range(1, 4))
+        say(peerb, "#two", "calm", range(4, 7))
+        ctx.wait_signal("one-up-1", 120)
+        logged_in(peera, "fadimone", "after the cut")
+        say(peera, "#one", "after", range(1, 4))
+        ctx.go("checked-1")
+
+        # 2. Reset every new connection for 22 s.
+        ctx.wait_signal("ready-reset", 60)
+        relay_one.resetting = True
+        started = time.time()
+        relay_one.cut()
+        ctx.wait_signal("one-down-2", 30)
+        say(peera, "#one", "lost", range(1, 4))
+        until(started + 22)
+        relay_one.resetting = False
+        ended = time.time()
+        ctx.wait_signal("one-up-2", 150)
+        attempts = [t - started for t in relay_one.attempts_since(started)]
+        refused = [t for t in attempts if t < ended - started]
+        gaps = [b - a for a, b in zip([0.0] + attempts, attempts)]
+        print(f"  reconnect: while reset, attempts at {', '.join(f'{t:.1f}' for t in attempts)} s after the cut")
+        if any(gap < 4.5 for gap in gaps):
+            failures.append(f"reconnect attempts came less than 5 s apart: {[round(g, 1) for g in gaps]}")
+        if any(b < a - 1.0 for a, b in zip(gaps, gaps[1:])):
+            failures.append(f"reconnect attempts did not back off: {[round(g, 1) for g in gaps]}")
+        if not 2 <= len(refused) <= 6:
+            failures.append(f"{len(refused)} attempts while every connection was reset for 22 s")
+        logged_in(peera, "fadimone", "after resets")
+        ctx.go("checked-2")
+
+        # 3. Refuse connections for 12 s.
+        ctx.wait_signal("ready-refuse", 60)
+        relay_one.refuse()
+        started = time.time()
+        relay_one.cut()
+        ctx.wait_signal("one-down-3", 30)
+        say(peera, "#one", "down", range(1, 4))
+        until(started + 12)
+        relay_one.listen()
+        listening = time.time()
+        ctx.wait_signal("one-up-3", 150)
+        print(f"  reconnect: refused for 12 s; back {time.time() - listening:.1f} s after the server listened again")
+        logged_in(peera, "fadimone", "after refusals")
+        ctx.go("checked-3")
+
+        # 4. Sleep and wake.
+        ctx.wait_signal("ready-sleep", 60)
+        marks = (peera.mark(), peerb.mark())
+        ctx.go("sleep")
+        ctx.wait_signal("asleep", 60)
+        peera.expect(lambda l: l.startswith(":fadimone!") and " QUIT " in l and "Fadim" in l, "fadimone quit cleanly on sleep", start=marks[0])
+        peerb.expect(lambda l: l.startswith(":fadimtwo!") and " QUIT " in l and "Fadim" in l, "fadimtwo quit cleanly on sleep", start=marks[1])
+        say(peera, "#one", "night", range(1, 4))
+        say(peerb, "#two", "dark", range(1, 4))
+        ctx.go("wake")
+        ctx.wait_signal("one-up-4", 150)
+        logged_in(peera, "fadimone", "after waking")
+        ctx.go("checked-4")
+        ctx.wait_signal("two-up-4", 150)
+        logged_in(peerb, "fadimtwo", "after waking")
+        ctx.go("checked-two-4")
+
+        # 5. Unreachable, then reachable.
+        ctx.wait_signal("one-down-5", 60)
+        unreachable = len(relay_one.opened)
+        say(peera, "#one", "away", range(1, 4))
+        say(peerb, "#two", "calm", range(7, 10))
+        # While the host is unreachable Fadim waits for it, rather than trying and failing.
+        time.sleep(12)
+        if len(relay_one.opened) != unreachable:
+            failures.append(f"{len(relay_one.opened) - unreachable} connection attempts while the host was unreachable")
+        ctx.go("reachable")
+        ctx.wait_signal("one-up-5", 150)
+        logged_in(peera, "fadimone", "after the host was reachable again")
+        ctx.go("checked-5")
+
+        # 7. Path lost for good.
+        ctx.wait_signal("one-down-7", 120)
+        say(peera, "#one", "path", range(1, 4))
+        ctx.wait_signal("one-up-7", 150)
+        logged_in(peera, "fadimone", "after the path came back")
+        ctx.go("checked-7")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+
+    texts = {}
+    for name in ("one", "two"):
+        path = ctx.out / "app" / f"reconnect-{name}.txt"
+        texts[name] = path.read_text(encoding="utf-8") if path.exists() else ""
+    words = ["before", "gap", "after", "lost", "down", "night", "away", "path"]
+    failures += [f"#one: {f}" for f in sequence_failures(texts["one"], rf"\b({'|'.join(words)}) (\d+) end", {w: 3 for w in words})]
+    failures += [f"#two: {f}" for f in sequence_failures(texts["two"], r"\b(calm|dark) (\d+) end", {"calm": 9, "dark": 3})]
+    for relay in (relay_one, relay_two):
+        if relay.most_open > 1:
+            failures.append(f"{relay.dir.name}: Fadim held {relay.most_open} connections at once")
+    if len(relay_two.opened) != 2:
+        failures.append(f"network two was connected {len(relay_two.opened)} times; only the sleep should have reconnected it")
+    print(f"  reconnect: network one opened {len(relay_one.opened)} connections; network two {len(relay_two.opened)}")
+    return failures
+
+
 
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
@@ -1309,6 +1667,7 @@ SCENARIOS = {
     "flood": (scenario_flood, []),
     "styles": (scenario_styles, ["ergo"]),
     "recovery": (scenario_recovery, ["ergo"]),
+    "reconnect": (scenario_reconnect, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
@@ -1329,8 +1688,8 @@ class Context:
         self.app_status: int | None = None
         self.app_output = ""
 
-    def ergo(self) -> Ergo:
-        server = Ergo(self.work)
+    def ergo(self, name: str = "ergo") -> Ergo:
+        server = Ergo(self.work, name)
         server.start()
         self.servers.append(server)
         return server
