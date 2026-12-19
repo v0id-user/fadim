@@ -74,6 +74,7 @@
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
 #import <dlfcn.h>
+#import <libproc.h>
 #import <mach/mach.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -182,6 +183,16 @@ static void FDWait(NSTimeInterval timeout, BOOL (^done)(void))
 	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
 	while (!done() && [deadline timeIntervalSinceNow] > 0)
 		[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+}
+
+/// The WebContent processes that draw the web views under a view.
+static void FDCollectWebProcesses(NSView *view, NSMutableSet *pids)
+{
+	if ([view isKindOfClass:[WKWebView class]] && [view respondsToSelector:@selector(_webProcessIdentifier)]) {
+		pid_t pid = ((pid_t (*)(id, SEL))objc_msgSend)(view, @selector(_webProcessIdentifier));
+		if (pid > 0) [pids addObject:@(pid)];
+	}
+	for (NSView *subview in view.subviews) FDCollectWebProcesses(subview, pids);
 }
 
 /// A web view draws in another process, so a window's cached drawing leaves it blank: draw WebKit's own
@@ -524,7 +535,16 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		struct rusage usage;
 		getrusage(RUSAGE_SELF, &usage);
 		double cpu = usage.ru_utime.tv_sec + usage.ru_utime.tv_usec / 1e6 + usage.ru_stime.tv_sec + usage.ru_stime.tv_usec / 1e6;
-		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs", argument, footprint / 1048576.0, cpu]);
+		// Message views draw in WebContent processes of their own; count their memory too.
+		NSMutableSet *webPIDs = [NSMutableSet set];
+		for (NSWindow *window in [NSApp windows]) FDCollectWebProcesses(window.contentView, webPIDs);
+		uint64_t webFootprint = 0;
+		for (NSNumber *pid in webPIDs) {
+			struct rusage_info_v2 info;
+			if (proc_pid_rusage(pid.intValue, RUSAGE_INFO_V2, (rusage_info_t *)&info) == 0) webFootprint += info.ri_phys_footprint;
+		}
+		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs web=%.1fMB in %lu", argument, footprint / 1048576.0, cpu,
+		          webFootprint / 1048576.0, (unsigned long)webPIDs.count]);
 	} else if ([command isEqualToString:@"block-main"]) {
 		[NSThread sleepForTimeInterval:argument.doubleValue];
 	} else if ([command isEqualToString:@"startup"]) {
