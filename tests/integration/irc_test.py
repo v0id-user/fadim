@@ -2722,6 +2722,107 @@ def read_results(path: Path) -> list[str]:
     return [row for row in path.read_text(encoding="utf-8").split("\n") if row] if path.exists() else []
 
 
+def tree_state(root: Path) -> dict[str, tuple]:
+    """Every file and folder under root with its mode, modification time and contents' hash."""
+    state = {}
+    for path in sorted(root.rglob("*")):
+        info = path.lstat()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() and not path.is_symlink() else ""
+        state[str(path.relative_to(root))] = (info.st_mode, info.st_mtime_ns, digest)
+    return state
+
+
+def scenario_adium_import(ctx) -> list[str]:
+    """File > Import from Adium… with a synthetic Adium profile in the test home: an IRC account
+    whose connect commands include a NickServ password, an account of another service, and an IRC
+    transcript. Fadim must say what it will copy, add the IRC account disabled and without the
+    password command, copy the transcript so the viewer finds it, leave Adium's folder exactly as it
+    was, and on a second import add nothing twice. The imported account then connects and runs its
+    remaining connect command."""
+    ergo = ctx.ergo()
+    home = ctx.out / "home"
+    adium = home / "Library" / "Application Support" / "Adium 2.0" / "Users" / "Default"
+    adium.mkdir(parents=True, exist_ok=True)
+    secret = "adiumsecret77"
+    (adium / "Accounts.plist").write_bytes(plistlib.dumps({"Accounts": [
+        {"Type": "libpurple-IRC", "Service": "IRC", "UID": "importee", "ObjectID": "1"},
+        {"Type": "libpurple-oscar-AIM", "Service": "AIM", "UID": "someone", "ObjectID": "2"},
+    ], "TopAccountID": 3}))
+    (adium / "AccountPrefs.plist").write_bytes(plistlib.dumps({
+        "1": {"Connect Host": "127.0.0.1", "Connect Port": ergo.port, "IRC:Use SSL": False,
+              "IRC:Realname": "From Adium", "Enabled": True,
+              "IRC:Commands": f"/join #imported\n/msg NickServ IDENTIFY {secret}"},
+        "2": {"Connect Host": "login.oscar.aol.com"},
+    }))
+    when = datetime.datetime(2012, 6, 1, 10, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=3)))
+    transcript = write_chatlog(adium / "Logs", "importee", "#imported", when, [("friend", "an adiumwalrus from 2012")])
+    before = tree_state(home / "Library" / "Application Support" / "Adium 2.0")
+
+    app = ctx.app(probe_script(
+        # The viewer is open and its index built before the import, so the imported transcript is
+        # found only if the import has it indexed.
+        "menu Window/Chat Transcript Viewer",
+        "log-search 60 before.txt adiumwalrus",
+        "menu File/Import from Adium…",
+        "expect-alert 10 Import from Adium?",
+        "expect-alert 10 Connect commands that send a password are left out.",
+        "alert-button Import",
+        "expect-alert 20 IRC accounts added: 1",
+        "expect-alert 10 Chat transcripts copied: 1",
+        "alert-button OK",
+        # Again: everything is there already.
+        "menu File/Import from Adium…",
+        "expect-alert 10 Import from Adium?",
+        "alert-button Import",
+        "expect-alert 20 IRC accounts added: 0",
+        "expect-alert 10 Chat transcripts copied: 0",
+        "expect-alert 10 1 transcripts were already in Fadim",
+        "alert-button OK",
+        "log-search 60 walrus.txt adiumwalrus",
+        "irc-use importee",
+        "irc-expect-enabled 0",
+        "irc-connect",
+        "wait-online 20",
+        "wait-chat 20 #imported",
+        "irc-disconnect",
+        "wait-offline 10",
+    ), limit=150, home=home)
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    failures: list[str] = []
+    if status != 0:
+        failures.append(f"app probe exited {status}")
+
+    if tree_state(home / "Library" / "Application Support" / "Adium 2.0") != before:
+        failures.append("Adium's folder changed")
+    fadim = home / "Library" / "Application Support" / "Fadim" / "Users" / "Default"
+    listed = fadim / "Accounts.plist"
+    accounts = plistlib.loads(listed.read_bytes()).get("Accounts", []) if listed.exists() else []
+    if [a.get("UID") for a in accounts] != ["importee"] or accounts[0].get("Type") != "IRC":
+        failures.append(f"Fadim's accounts are {accounts}, not the one IRC account from Adium")
+    else:
+        saved = plistlib.loads((fadim / "AccountPrefs.plist").read_bytes()).get(accounts[0]["ObjectID"], {})
+        for key, value in (("Connect Host", "127.0.0.1"), ("IRC:Realname", "From Adium"), ("IRC:Commands", "/join #imported")):
+            if saved.get(key) != value:
+                failures.append(f"the imported account's {key} is {saved.get(key)!r}, not {value!r}")
+    if read_results(ctx.out / "app" / "before.txt"):
+        failures.append("the viewer found the transcript before it was imported")
+    results = read_results(ctx.out / "app" / "walrus.txt")
+    if len(results) != 1 or "#imported" not in results[0]:
+        failures.append(f"the viewer found {results} for the imported transcript")
+    # The account's own connect above logged a transcript of today as well.
+    copied = fadim / "Logs" / transcript.relative_to(adium / "Logs")
+    older = [p for p in (fadim / "Logs" / "IRC.importee" / "#imported").glob("*.chatlog/*.xml") if "2012" in p.name]
+    if older != [copied]:
+        failures.append(f"Fadim's logs hold {older}, not the one transcript from Adium")
+    elif copied.read_bytes() != transcript.read_bytes():
+        failures.append("the copied transcript differs from Adium's")
+    elif oct(copied.stat().st_mode & 0o777) != "0o600" or oct(copied.parent.stat().st_mode & 0o777) != "0o700":
+        failures.append("the copied transcript is not private to the user")
+    failures += secrets_left(ctx, [secret], [ctx.out / "app", fadim, home / "Library" / "Caches", home / "Library" / "Logs"])
+    return failures
+
+
 def scenario_icon(ctx) -> list[str]:
     """Fadim's own icon wherever macOS and Fadim show it: Finder's icon for the bundle, the Dock tile
     offline and online, the icon alerts use, and the About box. Choosing another dock icon changes the
@@ -2964,6 +3065,7 @@ SCENARIOS = {
     "sts": (scenario_sts, ["ergo"]),
     "logs": (scenario_logs, ["ergo"]),
     "icon": (scenario_icon, ["ergo"]),
+    "adium-import": (scenario_adium_import, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {

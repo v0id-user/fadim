@@ -868,6 +868,10 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		[gAccount setShouldBeOnline:YES];
 	} else if ([command isEqualToString:@"irc-disconnect"]) {
 		[gAccount setShouldBeOnline:NO];
+	} else if ([command isEqualToString:@"irc-expect-enabled"]) {
+		if ([gAccount enabled] != [argument boolValue] || ([gAccount online] && ![argument boolValue]))
+			FDFail([NSString stringWithFormat:@"account %@ is %@ and %@", [gAccount UID],
+			        [gAccount enabled] ? @"enabled" : @"disabled", [gAccount online] ? @"online" : @"offline"]);
 	} else if ([command isEqualToString:@"wait-online"] || [command isEqualToString:@"wait-offline"]) {
 		BOOL wanted = [command isEqualToString:@"wait-online"];
 		FDPoll(argument.doubleValue, command, ^BOOL{ return [gAccount online] == wanted; });
@@ -1407,9 +1411,11 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 	} else if ([command isEqualToString:@"expect-alert"]) {
 		NSArray *w = FDWords(argument, 1);
 		NSString *text = w[1];
-		FDPoll([w[0] doubleValue], [@"alert " stringByAppendingString:text], ^BOOL{
+		FDPollProblem([w[0] doubleValue], [@"alert " stringByAppendingString:text], ^NSString *{
 			NSWindow *window = FDAlertWindow();
-			return window && [FDWindowText(window.contentView) containsString:text];
+			NSString *shown = window ? FDWindowText(window.contentView) : nil;
+			if ([shown containsString:text]) return nil;
+			return shown ? [@"the alert says " stringByAppendingString:[shown stringByReplacingOccurrencesOfString:@"\n" withString:@" | "]] : @"no alert is up";
 		});
 		return NO;
 	} else if ([command isEqualToString:@"expect-no-alert"]) {
@@ -1432,6 +1438,36 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		*handled = NO;
 	}
 	return YES;
+}
+
+/// Chooses a menu item as a person would. While an alert is still up (one an earlier line answered
+/// may not have closed yet) menus cannot be used, so this waits for it to close. The script goes on
+/// while an alert or panel the item opens is up: the next line is queued before the item runs, so a
+/// modal session the item starts runs it, and an item that opens no modal session finishes first.
+static void FDChooseMenuItem(NSMenuItem *item, CFAbsoluteTime deadline)
+{
+	if (NSApp.modalWindow && CFAbsoluteTimeGetCurrent() < deadline) {
+		CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 0.05, 0, 0, 0, ^(CFRunLoopTimerRef t) {
+			FDChooseMenuItem(item, deadline);
+		});
+		CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+		CFRelease(timer);
+		return;
+	}
+	CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ FDRunNext(); });
+	CFRunLoopWakeUp(CFRunLoopGetMain());
+	if (NSApp.modalWindow) {
+		FDFail([@"an alert stayed up, so no menu item could be chosen: " stringByAppendingString:FDWindowText(NSApp.modalWindow.contentView)]);
+		return;
+	}
+	// Opening a menu validates its items; a disabled one does nothing when chosen. During an alert
+	// AppKit disables the items, and they stay so until the menu is validated again.
+	[item.menu update];
+	if (!item.isEnabled) {
+		FDFail([@"the menu item is disabled: " stringByAppendingString:item.title]);
+		return;
+	}
+	[item.menu performActionForItemAtIndex:[item.menu indexOfItem:item]];
 }
 
 static void FDRunLine(NSString *line)
@@ -1457,8 +1493,8 @@ static void FDRunLine(NSString *line)
 		if (!item) {
 			FDFail([@"no menu item " stringByAppendingString:argument]);
 		} else {
-			NSMenu *menu = item.menu;
-			[menu performActionForItemAtIndex:[menu indexOfItem:item]];
+			FDChooseMenuItem(item, CFAbsoluteTimeGetCurrent() + 10);
+			return;
 		}
 	} else if ([command isEqualToString:@"expect-window"]) {
 		BOOL found = NO;
