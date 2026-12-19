@@ -425,25 +425,54 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 	return (files ? [files sortedArrayUsingFunction:&sortPaths context:cache] : nil);
 }
 
+/// Whether SearchKit can open the index at path; a damaged index cannot be opened.
+static BOOL FDLogIndexIsReadable(NSString *path)
+{
+	SKIndexRef index = SKIndexOpenWithURL((CFURLRef)[NSURL fileURLWithPath:path], (CFStringRef)@"Content", false);
+	if (!index) return NO;
+	CFRelease(index);
+	return YES;
+}
+
 //Log indexing
 - (void)prepareLogContentSearching
 {
 	__block __typeof__(self) bself = self;
+	// Indexing is pending from here on, so the viewer does not call a search complete before it has run.
+	self.isIndexing = YES;
 	dispatch_async(defaultDispatchQueue, ^{
 		/* Load the index and start indexing to make it current
 		 * If we're going to need to re-index all our logs from scratch, it will make
 		 * things faster if we start with a fresh log index as well.
+		 *
+		 * Every transcript is indexed again when there is no dirty set, or when the index is missing or
+		 * damaged: logContentIndex then creates an empty index and queues every transcript for it.
 		 */
-		BOOL reindex = ![[NSFileManager defaultManager] fileExistsAtPath:[bself _dirtyLogSetPath]];
+		NSString *indexPath = [bself _logIndexPath];
+		__block BOOL indexOpen = NO;
+		__block BOOL indexReadable = YES;
+		dispatch_sync(searchIndexQueue, ^{
+			indexOpen = (bself->logIndex != nil);
+			if (!indexOpen) {
+				indexReadable = [[NSFileManager defaultManager] fileExistsAtPath:indexPath] && FDLogIndexIsReadable(indexPath);
+			}
+		});
+		if (!indexReadable) AILogWithSignature(@"The transcript index at %@ is missing or damaged; indexing every transcript again", indexPath);
+		BOOL reindex = !indexReadable || ![[NSFileManager defaultManager] fileExistsAtPath:[bself _dirtyLogSetPath]];
 		
 		if(reindex)
 			[bself _resetLogIndex];
 		
 		if (!userTriggeredReindex) {
-			if (reindex)
+			if (reindex && indexOpen) {
 				[bself _dirtyAllLogs];
-			else
+			} else if (reindex) {
+				SKIndexRef index = [bself logContentIndex];
+				if (index) CFRelease(index);
+				else bself.isIndexing = NO;
+			} else {
 				[bself _cleanDirtyLogs];
+			}
 		}
 	});
 }
@@ -469,6 +498,8 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 	 */
 	[self _cancelClosingLogIndex];
 	__block __typeof__(self) bself = self;
+	// A new index is empty, whatever made it (no index yet, a damaged one, retention opening it at launch).
+	__block BOOL rebuilt = NO;
     dispatch_sync(searchIndexQueue, blockWithAutoreleasePool(^{
         if (!logIndex) {
 			SKIndexRef _index = nil;
@@ -514,6 +545,7 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 						[bself->dirtyLogSet removeAllObjects];
 					});
 					[bself _flushIndex:_index];
+					rebuilt = YES;
 				} else {
 					AILogWithSignature(@"AILoggerPlugin warning: SKIndexCreateWithURL(%@, %@, %lu, %@) returned NULL", logIndexURL, @"Content", (unsigned long)kSKIndexInverted, textAnalysisProperties);
 				}
@@ -522,6 +554,8 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 		}
 		if (logIndex) CFRetain(logIndex);
     }));
+	// The new index is empty: index every transcript into it.
+	if (rebuilt) [self _dirtyAllLogs];
 	return logIndex;
 }
 
@@ -1217,6 +1251,7 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 - (void)_dirtyAllLogs
 {	
 	__block __typeof__(self) bself = self;
+	self.isIndexing = YES;
 	dispatch_sync(dirtyLogSetMutationQueue, ^{
 		[bself.dirtyLogSet removeAllObjects];
 	});
@@ -1257,6 +1292,9 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 		if (bself.indexingAllowed &&
 			[AILogViewerWindowController existingWindowController]) {
 			[bself _cleanDirtyLogs];
+		} else {
+			// Indexed the next time the viewer opens.
+			bself.isIndexing = NO;
 		}
 	}));
 }
@@ -1270,7 +1308,10 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 {
 	__block SInt64 _remainingLogs = 0;
 	//Do nothing if we're paused
-	if (!self.indexingAllowed) return;
+	if (!self.indexingAllowed) {
+		self.isIndexing = NO;
+		return;
+	}
 	
 	//Reset the cleaning progress
 	__block __typeof__(self) bself = self;
@@ -1294,6 +1335,7 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 	
 	if (!searchIndex) {
 		AILogWithSignature(@"*** Warning: Could not open searchIndex in -[%@ _cleanDirtyLogs]. That shouldn't happen!", self);
+		self.isIndexing = NO;
 		return;
 	}
 	
@@ -1476,7 +1518,6 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 #pragma mark Log Indexing Internals
 - (void)_didCleanDirtyLogs
 {
-	NSLog(@"_didCleanDirtyLogs");
 	__block __typeof__(self) bself = self;
 	dispatch_sync(dirtyLogSetMutationQueue, ^{
 		OSAtomicCompareAndSwap64Barrier(bself->logsToIndex, [bself->dirtyLogSet count], (int64_t *)&(bself->logsToIndex));

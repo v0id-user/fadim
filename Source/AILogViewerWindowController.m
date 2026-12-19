@@ -638,9 +638,10 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 				//We're already searching; reattempt when done
 				searchIDToReattemptWhenComplete = activeSearchID;
 			} else {
-				//We're not searching - restart the search immediately every 10 updates to utilize the newly indexed logs
+				//We're not searching - restart the search immediately every 10 updates to utilize the newly indexed logs,
+				//and once indexing is over, so the results cover every transcript.
 				indexingUpdatesReceivedWhileSearching++;
-				if ((indexingUpdatesReceivedWhileSearching % 10) == 0)
+				if ((indexingUpdatesReceivedWhileSearching % 10) == 0 || !plugin.isIndexing)
 					[self startSearchingClearingCurrentResults:NO];
 			}
 		}
@@ -690,6 +691,15 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 
     //Update status
     [self updateProgressDisplay];
+}
+
+/// A search thread ended. Only the current search may end the searching state: one cancelled for a newer
+/// search would otherwise show that search complete, with none of its results yet.
+- (void)searchFinished:(NSNumber *)searchID
+{
+	if (searchID.integerValue != activeSearchID) return;
+	searching = NO;
+	[self searchComplete];
 }
 
 - (void)searchComplete
@@ -1754,9 +1764,8 @@ NSArray *pathComponentsForDocument(SKDocumentRef inDocument)
 						mode:mode];
 		}
 		
-		//Refresh
-		searching = NO;
-		[self performSelectorOnMainThread:@selector(searchComplete) withObject:nil waitUntilDone:NO];
+		//Refresh, on the main thread, where a newer search may already have started.
+		[self performSelectorOnMainThread:@selector(searchFinished:) withObject:[NSNumber numberWithInteger:searchID] waitUntilDone:NO];
 		AILogWithSignature(@"Search ID %li): finished", (long)searchID);
     }
 	
