@@ -7,6 +7,7 @@
 #   make release       optimized universal (arm64 + x86_64) build in build/Release
 #   make run           build and launch the debug app
 #   make test          unit and integration tests (see tests/README.md)
+#   make icon          redraw Fadim's icon into Resources/ (see build-support/fadim-icon.m)
 #   make clean         remove build/
 #
 # Variables: CONFIG=Debug|Release, ARCHS="arm64 x86_64", SIGN_IDENTITY=-
@@ -53,7 +54,7 @@ ARCFLAGS := -fobjc-arc -fobjc-arc-exceptions
 LDFLAGS := $(ARCHFLAGS) -isysroot $(SDK) -mmacosx-version-min=$(DEPLOYMENT_TARGET) \
 	-F$(FWDIR) -Wl,-headerpad_max_install_names -Wl,-dead_strip_dylibs
 
-.PHONY: all debug release run test clean headers app frameworks resources sign
+.PHONY: all debug release run test clean headers app frameworks resources sign icon
 
 all: app
 
@@ -63,6 +64,7 @@ release:
 include build-support/frameworks.mk
 include build-support/app.mk
 include build-support/tests.mk
+include build-support/icon.mk
 
 run: app
 	@pkill -x Fadim 2>/dev/null || true

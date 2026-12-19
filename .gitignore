@@ -6,7 +6,8 @@ syntax: glob
 *.xcworkspace
 *.xcuserdatad
 build
-Icon*
+# Finder custom icon files, named "Icon" and a carriage return.
+Icon?
 
 Resources/af/LC_MESSAGES
 Resources/af/LC_MESSAGES

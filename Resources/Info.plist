@@ -236,7 +236,7 @@
 				<string>AdiumHTMLLog</string>
 			</array>
 			<key>CFBundleTypeIconFile</key>
-			<string>Adium.icns</string>
+			<string>Fadim.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Adium Chat Log</string>
 			<key>CFBundleTypeOSTypes</key>
@@ -260,7 +260,7 @@
 				<string>AdiumGroupChatStatusIcons</string>
 			</array>
 			<key>CFBundleTypeIconFile</key>
-			<string>Adium.icns</string>
+			<string>Fadim.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Adium Group Chat Status Icons</string>
 			<key>CFBundleTypeOSTypes</key>
@@ -284,7 +284,7 @@
 				<string>chatlog</string>
 			</array>
 			<key>CFBundleTypeIconFile</key>
-			<string>Adium.icns</string>
+			<string>Fadim.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Adium Chat Log</string>
 			<key>CFBundleTypeOSTypes</key>
@@ -306,7 +306,7 @@
 	<key>CFBundleExecutable</key>
 	<string>Fadim</string>
 	<key>CFBundleIconFile</key>
-	<string>Adium.icns</string>
+	<string>Fadim.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>${PRODUCT_BUNDLE_IDENTIFIER}</string>
 	<key>CFBundleInfoDictionaryVersion</key>
