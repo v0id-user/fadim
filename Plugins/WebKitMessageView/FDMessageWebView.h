@@ -21,6 +21,8 @@ NSString *FDJavaScriptString(NSString * _Nullable string);
 - (void)messageWebViewDidFinishLoading:(FDMessageWebView *)webView;
 /// The process that draws the page ended (it crashed, or the system reclaimed it); the page is gone.
 - (void)messageWebViewContentProcessDidTerminate:(FDMessageWebView *)webView;
+/// A page drawn again after that has scrolled back to the reader's place; lastScrollY is now where it is.
+- (void)messageWebViewDidReturnToReadingPosition:(FDMessageWebView *)webView;
 /// The user finished editing the topic (Return, or focus left it). The HTML is what the topic now holds.
 - (void)messageWebView:(FDMessageWebView *)webView didEditTopic:(NSString *)html;
 /// Items to show after WebKit's own, for a context menu on an image (imageURL) or anywhere else (nil).

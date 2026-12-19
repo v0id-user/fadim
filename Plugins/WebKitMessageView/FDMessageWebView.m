@@ -33,7 +33,7 @@ static NSString * const FDPageScript = @""
 "      if (p.nodeType === Node.ELEMENT_NODE) return p.getBoundingClientRect().bottom + window.scrollY;\n"
 "    return comment.parentNode.getBoundingClientRect().top + window.scrollY;\n"
 "  }\n"
-"  function report() {\n"
+"  function report(restored) {\n"
 "    pending = false;\n"
 "    lastReport = Date.now();\n"
 "    var body = document.body, root = document.documentElement, placed = {}, gone = [];\n"
@@ -42,7 +42,8 @@ static NSString * const FDPageScript = @""
 "      else if (!waiting(comment)) { gone.push(token); marks.delete(token); }\n"
 "    });\n"
 "    post({type: 'scroll', y: window.scrollY, view: window.innerHeight, jumped: window.scrollY === jumpY,\n"
-"          height: Math.max(body ? body.scrollHeight : 0, root ? root.scrollHeight : 0), marks: placed, gone: gone});\n"
+"          height: Math.max(body ? body.scrollHeight : 0, root ? root.scrollHeight : 0), marks: placed, gone: gone,\n"
+"          restored: restored === true});\n"
 "  }\n"
 "  // At most one report every 50 ms. A timer, not an animation frame: a view behind other windows draws\n"
 "  // no frames, and its last report is where the view goes back to if its process ends.\n"
@@ -370,6 +371,7 @@ static void FDSetPreference(WKPreferences *preferences, NSString *selectorName, 
 			else if ([y isKindOfClass:[NSNumber class]]) { mark[@"y"] = y; mark[@"placed"] = @YES; }
 			else if (![mark[@"placed"] boolValue]) mark[@"y"] = @(self->_contentHeight);
 		}];
+		if ([body[@"restored"] boolValue]) [self.messageDelegate messageWebViewDidReturnToReadingPosition:self];
 		[_marks removeObjectsAtIndexes:removed];
 		[self updateMarksView];
 	} else if ([type isEqualToString:@"log"]) {

@@ -516,7 +516,7 @@ static NSString * const FDEveryMessageScript =
 		[storedContentObjects removeAllObjects];
 		[replayMarks removeAllObjects];
 		replayRemaining = 0;
-		restoreReadingPosition = NO;
+		readingPositionOwed = NO;
 		scrollToReadingPositionAfterBatch = NO;
 	}
 
@@ -552,10 +552,7 @@ static NSString * const FDEveryMessageScript =
 - (void)_finishReplay
 {
 	[self _addReplayMarksAtIndex:storedContentObjects.count];
-	if (restoreReadingPosition) {
-		restoreReadingPosition = NO;
-		scrollToReadingPositionAfterBatch = YES;
-	}
+	if (readingPositionOwed) scrollToReadingPositionAfterBatch = YES;
 }
 
 /*!
@@ -737,14 +734,20 @@ static NSString * const FDEveryMessageScript =
 		}
 
 		//A page drawn again goes back to where the reader was, after the scroll to the bottom a new page gets.
-		//What is still waiting to be grouped is drawn first, so the page is as long as it will be. The reader
-		//was not at the bottom, so the page stops following new messages, whatever a style's own scrolling
-		//to the bottom left the template thinking.
+		//What is still waiting to be grouped is drawn first, so the page is as long as it will be. A reader
+		//who was not at the bottom stops the page following new messages, whatever a style's own scrolling
+		//to the bottom left the template thinking. Either way the page then says it is back, in a report
+		//of where it now is; until that arrives the place is still owed, even if the page ends again.
 		if (scrollToReadingPositionAfterBatch) {
 			scrollToReadingPositionAfterBatch = NO;
-			[self queueScript:[NSString stringWithFormat:@"if (window.coalescedHTML && coalescedHTML.cancel) coalescedHTML.cancel();"
-							   @"window.scrollTo(0, %f);"
-							   @"if (typeof followingBottom !== 'undefined') { followingBottom = false; lastScrollY = window.scrollY; }", readingPosition]];
+			if (readingAtBottom) {
+				[self queueScript:@"window.__fadimReport && __fadimReport(true);"];
+			} else {
+				[self queueScript:[NSString stringWithFormat:@"if (window.coalescedHTML && coalescedHTML.cancel) coalescedHTML.cancel();"
+								   @"window.scrollTo(0, %f);"
+								   @"if (typeof followingBottom !== 'undefined') { followingBottom = false; lastScrollY = window.scrollY; }"
+								   @"window.__fadimReport && __fadimReport(true);", readingPosition]];
+			}
 		}
 
 		if (objectsAdded) {
@@ -1067,16 +1070,23 @@ static NSString * const FDEveryMessageScript =
  *
  * The messages the page showed are kept for this (up to the scrollback limit), so they come back in the same
  * order and groups, with their marks and the topic. A reader who had scrolled up is put back at the same place.
- * If the process ends again while the page is being drawn, the place from before the first end still counts.
+ * If the process ends again before the new page is back at that place, the place from before the first end
+ * still counts: the half-drawn page's own position (often the bottom, where a new page starts) is not the reader's.
  */
 - (void)messageWebViewContentProcessDidTerminate:(FDMessageWebView *)sender
 {
-	if (!restoreReadingPosition) {
-		BOOL atBottom = sender.lastContentHeight - (sender.lastScrollY + sender.lastViewHeight) <= 8;
-		restoreReadingPosition = !atBottom;
+	if (!readingPositionOwed) {
+		readingAtBottom = sender.lastContentHeight - (sender.lastScrollY + sender.lastViewHeight) <= 8;
 		readingPosition = sender.lastScrollY;
+		readingPositionOwed = YES;
 	}
+	scrollToReadingPositionAfterBatch = NO;
 	[self _primeWebViewAndReprocessContent:YES];
+}
+
+- (void)messageWebViewDidReturnToReadingPosition:(FDMessageWebView *)sender
+{
+	readingPositionOwed = NO;
 }
 
 //Dragging delegate ----------------------------------------------------------------------------------------------------

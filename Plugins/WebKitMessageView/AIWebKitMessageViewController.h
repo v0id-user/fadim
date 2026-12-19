@@ -40,7 +40,8 @@
 	NSUInteger					replayRemaining;		// Stored messages still to be drawn again
 	NSMutableArray				*replayMarks;			// Marks other than mentions, by the message they precede
 	AIContentObject				*lastFocusContent;
-	BOOL						restoreReadingPosition;
+	BOOL						readingPositionOwed;	// A page drawn again has yet to say it is back at the reader's place
+	BOOL						readingAtBottom;		// That place is the bottom; else readingPosition
 	BOOL						scrollToReadingPositionAfterBatch;
 	CGFloat						readingPosition;
 	BOOL						webViewIsReady;
