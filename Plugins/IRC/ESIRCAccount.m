@@ -18,6 +18,7 @@
 #import "FDIRCSession.h"
 #import "FDIRCFormatting.h"
 #import "FDIRCCertificateTrust.h"
+#import "FDIRCClientCertificate.h"
 #import "FDIRCChannelListWindowController.h"
 #import <Adium/AIChat.h>
 #import <Adium/AIContentMessage.h>
@@ -288,6 +289,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	configuration.password = self.passwordWhileConnected;
 	configuration.authenticationMode = (FDIRCAuthenticationMode)[[self preferenceForKey:KEY_IRC_AUTHENTICATION group:GROUP_ACCOUNT_STATUS] integerValue];
 	configuration.saslUsername = [self preferenceForKey:KEY_IRC_SASL_USERNAME group:GROUP_ACCOUNT_STATUS];
+	configuration.clientIdentity = self.clientCertificate.identity;
 	configuration.encoding = [self configuredEncoding];
 
 	FDIRCCTCPReplies replies = FDIRCCTCPReplyPing | FDIRCCTCPReplyClientInfo;
@@ -297,6 +299,18 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
 	configuration.versionReply = [NSString stringWithFormat:@"Fadim %@ (macOS)", version];
 	return configuration;
+}
+
+/// The certificate chosen for this account, if it is still in a keychain.
+- (nullable FDIRCClientCertificate *)clientCertificate
+{
+	NSString *fingerprint = [self preferenceForKey:KEY_IRC_CLIENT_CERTIFICATE group:GROUP_ACCOUNT_STATUS];
+	return fingerprint.length ? [FDIRCClientCertificate certificateWithFingerprint:fingerprint] : nil;
+}
+
+- (BOOL)usesSASLExternal
+{
+	return [[self preferenceForKey:KEY_IRC_AUTHENTICATION group:GROUP_ACCOUNT_STATUS] integerValue] == FDIRCAuthenticationSASLExternal;
 }
 
 - (void)connect
@@ -311,6 +325,17 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 		[self setLastDisconnectionError:AILocalizedString(@"No server is set for this account.", nil)];
 		_lastErrorDomain = FDIRCSessionErrorDomain;
 		_lastErrorCode = FDIRCSessionErrorServerError;
+		[self didDisconnect];
+		return;
+	}
+	// A chosen certificate that is gone is an error, not a reason to sign in without it.
+	NSString *fingerprint = [self preferenceForKey:KEY_IRC_CLIENT_CERTIFICATE group:GROUP_ACCOUNT_STATUS];
+	if ((fingerprint.length && !self.clientCertificate) || (self.usesSASLExternal && !fingerprint.length)) {
+		[self setLastDisconnectionError:fingerprint.length
+		                                ? AILocalizedString(@"The client certificate chosen for this account is no longer in your keychain.", nil)
+		                                : AILocalizedString(@"SASL EXTERNAL needs a client certificate. Choose one in the account's options.", nil)];
+		_lastErrorDomain = FDIRCSessionErrorDomain;
+		_lastErrorCode = FDIRCSessionErrorSASLUnavailable;
 		[self didDisconnect];
 		return;
 	}
@@ -343,8 +368,8 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	if ([_lastErrorDomain isEqualToString:FDIRCSessionErrorDomain]) {
 		switch (_lastErrorCode) {
 			case FDIRCSessionErrorAuthenticationFailed:
-				// The next connect asks for the password again.
-				return AIReconnectImmediately;
+				// A refused certificate stays refused; a password can be typed again, which the next connect asks for.
+				return self.usesSASLExternal ? AIReconnectNever : AIReconnectImmediately;
 			case FDIRCSessionErrorSASLUnavailable:
 			case FDIRCSessionErrorBanned:
 				return AIReconnectNever;
@@ -384,10 +409,11 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	if (error) {
 		_lastErrorDomain = error.domain;
 		_lastErrorCode = error.code;
-		if ([error.domain isEqualToString:FDIRCSessionErrorDomain] && error.code == FDIRCSessionErrorAuthenticationFailed) {
-			[self serverReportedInvalidPassword];
-		}
-		[self setLastDisconnectionError:error.localizedDescription];
+		BOOL refused = [error.domain isEqualToString:FDIRCSessionErrorDomain] && error.code == FDIRCSessionErrorAuthenticationFailed;
+		if (refused && !self.usesSASLExternal) [self serverReportedInvalidPassword];
+		[self setLastDisconnectionError:(refused && self.usesSASLExternal)
+		                                ? AILocalizedString(@"The server did not accept the client certificate. Add its fingerprint to your account on the network (for example with NickServ CERT ADD).", nil)
+		                                : error.localizedDescription];
 
 		if (trustFailure && [error.domain isEqualToString:FDIRCConnectionErrorDomain] && error.code == FDIRCConnectionErrorUntrustedCertificate) {
 			[self askToTrust:trustFailure];

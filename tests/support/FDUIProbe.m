@@ -23,6 +23,14 @@
  *   debug-log                         write Fadim's debug log under the test home's Library/Logs
  *   irc-account <nick> <host> <port>  create an IRC account, enabled by irc-connect, for the commands below
  *   irc-use <nick>                    use the account for that nick (made in this run, or kept from the last)
+ *   client-certificate <p12> <password>
+ *                                     load a test identity from a PKCS#12 file into memory and add it to the
+ *                                     certificates Fadim lists, so the user's keychain is never touched
+ *   edit-account                      open the account's editor, as Edit in the Accounts preferences does
+ *   select-tab <label>                show the tab with that label in a visible window or sheet
+ *   choose-popup <item>               choose the item with that title in the visible pop-up menu that has it
+ *   expect-popup <item>               fail unless a visible pop-up menu shows that item as its choice
+ *   click-button <title>              press the visible button with that title
  *   simulate-sleep / simulate-wake    post the notifications Fadim gets when the Mac goes to sleep and wakes
  *                                     (simulated: the Mac does not sleep)
  *   simulate-unreachable <host> / simulate-reachable <host>
@@ -114,6 +122,7 @@
 - (id)componentLoader;
 - (id)preferenceForKey:(NSString *)key group:(NSString *)group;
 - (NSArray *)accounts;
+- (id)initWithIdentity:(SecIdentityRef)identity;
 - (id)pluginWithClassName:(NSString *)className;
 + (id)defaultMonitor;
 - (id)chatController;
@@ -145,6 +154,7 @@
 - (void)setEnabled:(BOOL)enabled;
 - (BOOL)enabled;
 - (id)preferenceController;
+- (void)controllerWillClose;
 - (void)openPreferencesToCategoryWithIdentifier:(NSString *)identifier;
 + (NSString *)logBasePath;
 - (NSUInteger)unviewedContentCount;
@@ -376,6 +386,7 @@ static BOOL FDViewShowsText(NSView *view, NSString *text)
 	NSString *shown = nil;
 	if ([view isKindOfClass:[NSTextField class]]) shown = ((NSTextField *)view).stringValue;
 	else if ([view isKindOfClass:[NSButton class]]) shown = ((NSButton *)view).title;
+	else if ([view isKindOfClass:[NSTextView class]]) shown = ((NSTextView *)view).string;
 	if (shown && [shown rangeOfString:text].location != NSNotFound) return YES;
 	for (NSView *subview in view.subviews) {
 		if (FDViewShowsText(subview, text)) return YES;
@@ -509,6 +520,7 @@ static id FDPrefValue(NSString *value)
 {
 	if ([value hasPrefix:@"@int:"]) return @([[value substringFromIndex:5] integerValue]);
 	if ([value hasPrefix:@"@bool:"]) return @([[value substringFromIndex:6] boolValue]);
+	if ([value hasPrefix:@"@list:"]) return [[value substringFromIndex:6] componentsSeparatedByString:@","];
 	return value;
 }
 
@@ -528,6 +540,33 @@ static NSString *FDWindowText(NSView *view)
 	if ([view isKindOfClass:[NSTextField class]]) [text appendFormat:@"%@\n", [(NSTextField *)view stringValue]];
 	for (NSView *subview in view.subviews) [text appendString:FDWindowText(subview)];
 	return text;
+}
+
+static void FDCollectViews(NSView *view, Class kind, NSMutableArray *found)
+{
+	if ([view isKindOfClass:kind] && !view.isHiddenOrHasHiddenAncestor) [found addObject:view];
+	for (NSView *subview in view.subviews) FDCollectViews(subview, kind, found);
+}
+
+static NSArray *FDVisibleViews(Class kind)
+{
+	NSMutableArray *found = [NSMutableArray array];
+	for (NSWindow *window in FDVisibleWindows()) FDCollectViews(window.contentView, kind, found);
+	return found;
+}
+
+/// Identities the probe loaded, added to what +[FDIRCClientCertificate availableCertificates] returns.
+static NSMutableArray *gTestIdentities;
+static IMP gAvailableCertificates;
+
+static NSArray *FDAvailableCertificatesWithTestIdentities(id self, SEL _cmd)
+{
+	NSMutableArray *certificates = [((NSArray *(*)(id, SEL))gAvailableCertificates)(self, _cmd) mutableCopy];
+	for (id identity in gTestIdentities) {
+		id certificate = [[(Class)self alloc] initWithIdentity:(__bridge SecIdentityRef)identity];
+		if (certificate) [certificates addObject:certificate];
+	}
+	return certificates;
 }
 
 static NSButton *FDButton(NSView *view, NSString *title)
@@ -597,6 +636,64 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		}
 		if (found) gAccount = found;
 		else FDFail([@"no account for " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"client-certificate"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSData *data = [NSData dataWithContentsOfFile:w[0]];
+		CFArrayRef items = NULL;
+		OSStatus status = errSecIO;
+		// In memory only: nothing is added to any keychain. Without that option (before macOS 15) the probe
+		// refuses rather than import into the user's keychain.
+		if (@available(macOS 15.0, *)) {
+			if (data) status = SecPKCS12Import((__bridge CFDataRef)data, (__bridge CFDictionaryRef)@{(id)kSecImportExportPassphrase: w[1],
+			                                                                                         (id)kSecImportToMemoryOnly: @YES}, &items);
+		} else {
+			FDFail(@"client-certificate needs macOS 15 to load a certificate without a keychain");
+			return YES;
+		}
+		NSArray *imported = items ? CFBridgingRelease(items) : @[];
+		id identity = imported.firstObject[(id)kSecImportItemIdentity];
+		if (status != errSecSuccess || !identity) { FDFail([NSString stringWithFormat:@"could not load %@ (%d)", w[0], (int)status]); return YES; }
+		if (!gTestIdentities) {
+			gTestIdentities = [NSMutableArray array];
+			Method method = class_getClassMethod(objc_getClass("FDIRCClientCertificate"), NSSelectorFromString(@"availableCertificates"));
+			if (!method) { FDFail(@"Fadim has no FDIRCClientCertificate"); return YES; }
+			gAvailableCertificates = method_setImplementation(method, (IMP)FDAvailableCertificatesWithTestIdentities);
+		}
+		[gTestIdentities addObject:identity];
+	} else if ([command isEqualToString:@"edit-account"]) {
+		[[NSNotificationCenter defaultCenter] postNotificationName:@"AIEditAccount" object:gAccount];
+	} else if ([command isEqualToString:@"select-tab"]) {
+		for (NSTabView *tabView in FDVisibleViews([NSTabView class])) {
+			for (NSTabViewItem *item in tabView.tabViewItems) {
+				if (![item.label isEqualToString:argument]) continue;
+				[tabView selectTabViewItem:item];
+				return YES;
+			}
+		}
+		FDFail([@"no tab " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"choose-popup"] || [command isEqualToString:@"expect-popup"]) {
+		BOOL choose = [command isEqualToString:@"choose-popup"];
+		for (NSPopUpButton *popUp in FDVisibleViews([NSPopUpButton class])) {
+			NSMenuItem *item = [popUp itemWithTitle:argument];
+			if (!item) continue;
+			if (!choose) {
+				if (popUp.selectedItem == item) return YES;
+				continue;
+			}
+			if (!item.enabled) { FDFail([argument stringByAppendingString:@" is disabled"]); return YES; }
+			[popUp selectItem:item];
+			[popUp sendAction:popUp.action to:popUp.target];
+			return YES;
+		}
+		FDFail([NSString stringWithFormat:@"%@: no pop-up menu %@ %@", command, choose ? @"has" : @"shows", argument]);
+	} else if ([command isEqualToString:@"click-button"]) {
+		for (NSButton *button in FDVisibleViews([NSButton class])) {
+			if (![button.title isEqualToString:argument] || [button isKindOfClass:[NSPopUpButton class]]) continue;
+			if (!button.enabled) { FDFail([argument stringByAppendingString:@" is disabled"]); return YES; }
+			[button performClick:nil];
+			return YES;
+		}
+		FDFail([@"no button " stringByAppendingString:argument]);
 	} else if ([command isEqualToString:@"simulate-sleep"] || [command isEqualToString:@"simulate-wake"]) {
 		// The names AISleepNotification posts on the system's power events.
 		[[NSNotificationCenter defaultCenter] postNotificationName:[command isEqualToString:@"simulate-sleep"] ? @"AISystemWillSleep_Notification"
@@ -1004,6 +1101,9 @@ static void FDRunLine(NSString *line)
 	} else if ([command isEqualToString:@"close-key"]) {
 		[[NSApp keyWindow] performClose:nil];
 	} else if ([command isEqualToString:@"quit"]) {
+		// Write the preferences still waiting to be saved, as quitting Fadim does, so a later run on a kept
+		// home starts from them.
+		[[FDAdium() preferenceController] controllerWillClose];
 		FDReport([NSString stringWithFormat:@"done failures=%lu", (unsigned long)gFailures]);
 		exit(gFailures ? 1 : 0);
 	} else {

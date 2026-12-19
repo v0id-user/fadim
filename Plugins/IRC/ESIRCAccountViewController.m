@@ -18,6 +18,7 @@
 #import "ESIRCAccount.h"
 #import "FDIRCSession.h"
 #import "FDIRCCertificateTrust.h"
+#import "FDIRCClientCertificate.h"
 #import <Adium/AIAccount.h>
 #import <AIUtilities/AIPopUpButtonAdditions.h>
 
@@ -26,6 +27,7 @@ static const CGFloat FDRowHeight = 30.0;
 @implementation ESIRCAccountViewController {
 	NSPopUpButton *_popUpAuthentication;
 	NSTextField *_textFieldSASLUsername;
+	NSPopUpButton *_popUpClientCertificate;
 	NSTextField *_textFieldQuitMessage;
 	NSButton *_checkboxCTCPVersion;
 	NSButton *_checkboxCTCPTime;
@@ -94,11 +96,21 @@ static const CGFloat FDRowHeight = 30.0;
 
 - (void)addAuthenticationRows
 {
-	CGFloat base = [self openRowsAtTopOfView:view_options height:FDRowHeight * 2];
+	CGFloat base = [self openRowsAtTopOfView:view_options height:FDRowHeight * 3];
+
+	_popUpClientCertificate = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(139, base + 2, 240, 26) pullsDown:NO];
+	_popUpClientCertificate.target = self;
+	_popUpClientCertificate.action = @selector(changedPreference:);
+	_popUpClientCertificate.autoresizingMask = NSViewMinYMargin;
+	_popUpClientCertificate.toolTip = AILocalizedString(@"A certificate from your keychain to present to the server, for SASL EXTERNAL or for services that recognize its fingerprint. macOS asks before Fadim uses its private key.", nil);
+	[view_options addSubview:[self labelWithString:AILocalizedString(@"Client certificate:", nil) frame:NSMakeRect(-2, base + 7, 140, 17)]];
+	[view_options addSubview:_popUpClientCertificate];
+	base += FDRowHeight;
 
 	_popUpAuthentication = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(139, base + FDRowHeight + 2, 240, 26) pullsDown:NO];
 	NSArray *modes = @[@[AILocalizedString(@"Automatic", "IRC authentication: SASL when offered, else server password"), @(FDIRCAuthenticationAutomatic)],
 	                   @[AILocalizedString(@"SASL (account and password)", nil), @(FDIRCAuthenticationSASLPlain)],
+	                   @[AILocalizedString(@"SASL EXTERNAL (client certificate)", nil), @(FDIRCAuthenticationSASLExternal)],
 	                   @[AILocalizedString(@"Server password (PASS)", nil), @(FDIRCAuthenticationServerPassword)],
 	                   @[AILocalizedString(@"None", "IRC authentication: send no password"), @(FDIRCAuthenticationNone)]];
 	for (NSArray *mode in modes) {
@@ -216,6 +228,7 @@ static const CGFloat FDRowHeight = 30.0;
 	NSNumber *mode = [account preferenceForKey:KEY_IRC_AUTHENTICATION group:GROUP_ACCOUNT_STATUS] ?: @(FDIRCAuthenticationAutomatic);
 	if (![_popUpAuthentication selectItemWithRepresentedObject:mode]) [_popUpAuthentication selectItemAtIndex:0];
 	_textFieldSASLUsername.stringValue = [account preferenceForKey:KEY_IRC_SASL_USERNAME group:GROUP_ACCOUNT_STATUS] ?: @"";
+	[self updateClientCertificates];
 
 	_checkboxCTCPVersion.state = [[account preferenceForKey:KEY_IRC_CTCP_VERSION group:GROUP_ACCOUNT_STATUS] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
 	_checkboxCTCPTime.state = [[account preferenceForKey:KEY_IRC_CTCP_TIME group:GROUP_ACCOUNT_STATUS] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -243,11 +256,36 @@ static const CGFloat FDRowHeight = 30.0;
 	[self updateTrustedCertificates];
 }
 
+/// List the keychain's certificates, with the account's choice selected. A chosen certificate that is no
+/// longer in the keychain stays listed, marked missing, so saving does not quietly drop it.
+- (void)updateClientCertificates
+{
+	NSString *chosen = [account preferenceForKey:KEY_IRC_CLIENT_CERTIFICATE group:GROUP_ACCOUNT_STATUS];
+	NSMenu *menu = [[NSMenu alloc] init];
+	[menu addItemWithTitle:AILocalizedString(@"None", "No client certificate") action:nil keyEquivalent:@""];
+	BOOL found = NO;
+	for (FDIRCClientCertificate *certificate in [FDIRCClientCertificate availableCertificates]) {
+		if (menu.numberOfItems == 1) [menu addItem:[NSMenuItem separatorItem]];
+		NSMenuItem *item = [menu addItemWithTitle:certificate.name action:nil keyEquivalent:@""];
+		item.representedObject = certificate.fingerprint;
+		item.toolTip = [FDIRCCertificateTrust displayFingerprint:certificate.fingerprint];
+		found = found || [certificate.fingerprint isEqualToString:chosen];
+	}
+	if (chosen.length && !found) {
+		[menu addItem:[NSMenuItem separatorItem]];
+		NSMenuItem *item = [menu addItemWithTitle:AILocalizedString(@"Missing certificate", "A chosen client certificate that is no longer in the keychain") action:nil keyEquivalent:@""];
+		item.representedObject = chosen;
+		item.toolTip = [FDIRCCertificateTrust displayFingerprint:chosen];
+	}
+	_popUpClientCertificate.menu = menu;
+	if (!chosen.length || ![_popUpClientCertificate selectItemWithRepresentedObject:chosen]) [_popUpClientCertificate selectItemAtIndex:0];
+}
+
 - (void)updateAuthenticationControls
 {
 	FDIRCAuthenticationMode mode = (FDIRCAuthenticationMode)[_popUpAuthentication.selectedItem.representedObject integerValue];
 	_textFieldSASLUsername.enabled = (mode == FDIRCAuthenticationAutomatic || mode == FDIRCAuthenticationSASLPlain);
-	textField_password.enabled = (mode != FDIRCAuthenticationNone);
+	textField_password.enabled = (mode != FDIRCAuthenticationNone && mode != FDIRCAuthenticationSASLExternal);
 }
 
 - (IBAction)changedPreference:(id)sender
@@ -274,6 +312,7 @@ static const CGFloat FDRowHeight = 30.0;
 	[account setPreference:(_textFieldQuitMessage.stringValue.length ? _textFieldQuitMessage.stringValue : nil) forKey:KEY_IRC_QUIT_MESSAGE group:GROUP_ACCOUNT_STATUS];
 	[account setPreference:_popUpAuthentication.selectedItem.representedObject forKey:KEY_IRC_AUTHENTICATION group:GROUP_ACCOUNT_STATUS];
 	[account setPreference:(_textFieldSASLUsername.stringValue.length ? _textFieldSASLUsername.stringValue : nil) forKey:KEY_IRC_SASL_USERNAME group:GROUP_ACCOUNT_STATUS];
+	[account setPreference:_popUpClientCertificate.selectedItem.representedObject forKey:KEY_IRC_CLIENT_CERTIFICATE group:GROUP_ACCOUNT_STATUS];
 	[account setPreference:@(_checkboxCTCPVersion.state == NSControlStateValueOn) forKey:KEY_IRC_CTCP_VERSION group:GROUP_ACCOUNT_STATUS];
 	[account setPreference:@(_checkboxCTCPTime.state == NSControlStateValueOn) forKey:KEY_IRC_CTCP_TIME group:GROUP_ACCOUNT_STATUS];
 }

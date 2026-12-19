@@ -25,6 +25,8 @@
 /// NSNumber holding an FDIRCAuthenticationMode.
 #define KEY_IRC_AUTHENTICATION			@"IRC:Authentication"
 #define KEY_IRC_SASL_USERNAME			@"IRC:SASL Username"
+/// SHA-256 fingerprint (lower-case hex) of the keychain certificate the account presents to the server.
+#define KEY_IRC_CLIENT_CERTIFICATE		@"IRC:Client Certificate"
 /// SHA-256 fingerprints (lower-case hex) of server certificates the user chose to trust.
 #define KEY_IRC_TRUSTED_CERTIFICATES	@"IRC:Trusted Certificates"
 #define KEY_IRC_QUIT_MESSAGE			@"IRC:Quit Message"

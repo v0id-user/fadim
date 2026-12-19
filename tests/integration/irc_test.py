@@ -16,6 +16,8 @@ server is missing is reported as SKIP, never as a pass.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import plistlib
@@ -783,6 +785,102 @@ def scenario_sasl(ctx) -> list[str]:
     status, output = app.finish()
     ctx.record_app(status, output)
     return failures
+
+def pem_fingerprint(pem: str) -> str:
+    """SHA-256 of a PEM certificate's DER bytes, as Fadim and ergo write it."""
+    body = pem.split("-----BEGIN CERTIFICATE-----", 1)[1].split("-----END CERTIFICATE-----", 1)[0]
+    return hashlib.sha256(base64.b64decode("".join(body.split()))).hexdigest()
+
+
+def make_client_certificate(folder: Path, name: str, password: str) -> tuple[Path, str]:
+    """A throwaway self-signed client certificate in a PKCS#12 file, and its fingerprint."""
+    folder.mkdir(parents=True, exist_ok=True)
+    key, cert, p12 = folder / "client-key.pem", folder / "client-cert.pem", folder / "client.p12"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
+                    "-days", "30", "-subj", f"/CN={name}"], check=True, capture_output=True)
+    subprocess.run(["openssl", "pkcs12", "-export", "-inkey", key, "-in", cert, "-out", p12, "-name", name,
+                    "-passout", f"pass:{password}", "-keypbe", "PBE-SHA1-3DES", "-certpbe", "PBE-SHA1-3DES",
+                    "-macalg", "sha1"], check=True, capture_output=True)
+    return p12, pem_fingerprint(cert.read_text())
+
+
+def scenario_certfp(ctx) -> list[str]:
+    """SASL EXTERNAL with a client certificate, chosen in the account editor as a user would: the server
+    logs Fadim in to the account that holds the certificate's fingerprint. After a relaunch the editor
+    still shows the choice and Fadim signs in again; with the certificate gone from the keychain, Fadim
+    says so and never connects without it. The test certificate is loaded into memory by the probe and
+    never enters a keychain."""
+    ergo = ctx.ergo()
+    p12, fingerprint = make_client_certificate(ctx.work / "cert", "Fadim Test Client", "p12-pass-1")
+    server_fp = pem_fingerprint((ergo.dir / "fullchain.pem").read_text())
+    # A relay in front of the TLS port counts Fadim's connections.
+    relay = FaultProxy(ctx.work, "relay", ergo.tls_port)
+    ctx.servers.append(relay)
+    # The account takes Fadim's nick: ergo renames a client to the account it logs in to.
+    owner = ctx.peer("fadimcert", ergo.port)
+    owner.send("PRIVMSG NickServ :REGISTER owner-pass-1")
+    owner.expect(lambda l: "NickServ" in l and ("registered" in l.lower() or "created" in l.lower()), "account registration")
+    owner.send(f"PRIVMSG NickServ :CERT ADD {fingerprint}")
+    owner.expect(lambda l: "NickServ" in l and "certificate fingerprint" in l.lower() and "added" in l.lower(), "certificate added")
+    owner.close()
+    checker = ctx.peer("checker", ergo.port)
+    checker.send("JOIN #cert")
+    checker.expect(lambda l: " 366 checker #cert " in l, "checker in #cert")
+    home = ctx.work / "home"
+    failures: list[str] = []
+
+    def logged_in(when: str) -> None:
+        start = checker.mark()
+        checker.expect(lambda l: l.startswith(":fadimcert!") and " JOIN " in l, f"fadimcert joining {when}", start=start)
+        checker.send("WHOIS fadimcert")
+        checker.expect(lambda l: " 330 checker fadimcert fadimcert " in l, f"fadimcert logged in to its account by its certificate {when}",
+                       timeout=10, start=start)
+
+    def run(steps: list[str], when: str, joins: bool) -> None:
+        app = ctx.app(probe_script(*steps), limit=150, home=home)
+        try:
+            if joins:
+                logged_in(when)
+        except Failure as error:
+            failures.append(str(error))
+        status, output = app.finish()
+        ctx.record_app(status, output)
+        if status != 0:
+            failures.append(f"{when}: app probe exited {status}")
+        failures.extend(f"{when}: {line}" for line in output.splitlines() if line.startswith(("FAIL", "timeout")))
+
+    run([f"irc-account fadimcert 127.0.0.1 {relay.port}",
+         "irc-pref IRC:Use SSL=@bool:1",
+         f"irc-pref IRC:Trusted Certificates=@list:{server_fp}",
+         f"client-certificate {p12} p12-pass-1",
+         "edit-account", "wait 2", "select-tab Options", "snapshot editor",
+         "choose-popup SASL EXTERNAL (client certificate)",
+         "choose-popup Fadim Test Client",
+         "click-button OK", "wait 1",
+         "irc-connect", "wait-online 20", "irc-join #cert", "wait-participant #cert 20 checker",
+         "wait 2", "irc-disconnect", "wait-offline 10"], "first launch", joins=True)
+    run(["irc-use fadimcert",
+         f"client-certificate {p12} p12-pass-1",
+         "edit-account", "wait 2", "select-tab Options",
+         "expect-popup SASL EXTERNAL (client certificate)",
+         "expect-popup Fadim Test Client",
+         "click-button Cancel", "wait 1",
+         "irc-connect", "wait-online 20", "irc-join #cert", "wait-participant #cert 20 checker",
+         "wait 2", "irc-disconnect", "wait-offline 10"], "after a relaunch", joins=True)
+    connections = len(relay.opened)
+    run(["irc-use fadimcert",
+         "edit-account", "wait 2", "select-tab Personal", "snapshot editor-personal", "select-tab Options", "snapshot editor-missing",
+         "expect-popup Missing certificate",
+         "click-button Cancel", "wait 1",
+         "irc-connect", "wait 3", "wait-offline 1", "windows",
+         "snapshot missing-certificate", "expect-control-text Fadim : Error | no longer in your keychain"], "with the certificate gone", joins=False)
+    if len(relay.opened) != connections:
+        failures.append("Fadim connected without the certificate it was told to use")
+    # The run() calls already counted their own app results.
+    ctx.record_app(0, "")
+    return failures
+
+
 
 def scenario_bouncer(ctx) -> list[str]:
     """Through soju: messages missed while disconnected are replayed once, in order, without alerts."""
@@ -1668,6 +1766,7 @@ SCENARIOS = {
     "styles": (scenario_styles, ["ergo"]),
     "recovery": (scenario_recovery, ["ergo"]),
     "reconnect": (scenario_reconnect, ["ergo"]),
+    "certfp": (scenario_certfp, ["ergo", "openssl"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
