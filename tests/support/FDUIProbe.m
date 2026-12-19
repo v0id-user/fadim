@@ -48,7 +48,10 @@
  *   irc-join <#channel>               open the channel the way Join Chat does
  *   irc-query <nick>                  open a private chat
  *   irc-type <chat> <text>            type into the chat's message field and press Return
- *   select <chat>                     make the chat active
+ *   select <chat>                     show the chat's tab (it becomes active only if its window is main)
+ *   activate <chat>                   show the chat and make it the active chat, as its window does when it is
+ *                                     the main window; the test app runs behind the user's apps, so its window
+ *                                     is not main and select alone leaves the chat inactive
  *   wait-text <chat> <s> <text>       wait until the message view shows the text
  *   expect-no-text <chat> <text>      fail if the message view shows the text
  *   expect-count <chat> <n> <text>    fail unless the text appears exactly n times
@@ -147,6 +150,7 @@
 - (NSTextView *)textEntryView;
 - (void)sendMessage:(id)sender;
 - (void)setActiveChat:(id)chat;
+- (void)chatDidBecomeActive:(id)chat;
 - (id)openChat:(id)chat;
 - (NSArray *)containedObjects;
 - (NSString *)UID;
@@ -756,10 +760,11 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		[[adium interfaceController] setActiveChat:chat];
 		[entry setString:w[1]];
 		[controller sendMessage:nil];
-	} else if ([command isEqualToString:@"select"]) {
+	} else if ([command isEqualToString:@"select"] || [command isEqualToString:@"activate"]) {
 		id chat = FDChat(argument);
-		if (chat) [[adium interfaceController] setActiveChat:chat];
-		else FDFail([@"no chat " stringByAppendingString:argument]);
+		if (!chat) { FDFail([@"no chat " stringByAppendingString:argument]); return YES; }
+		[[adium interfaceController] setActiveChat:chat];
+		if ([command isEqualToString:@"activate"]) [[adium interfaceController] chatDidBecomeActive:chat];
 	} else if ([command isEqualToString:@"wait-text"]) {
 		NSArray *w = FDWords(argument, 2);
 		NSString *name = w[0], *text = w[2];

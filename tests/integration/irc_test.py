@@ -25,6 +25,7 @@ import plistlib
 import re
 import selectors
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -72,7 +73,10 @@ class Failure(Exception):
 
 
 class Peer:
-    def __init__(self, nick: str, port: int, log: Path, password: str | None = None):
+    def __init__(self, nick: str, port: int, log: Path, password: str | None = None,
+                 caps: list[str] | None = None, user: str | None = None):
+        """caps: capabilities to request before registering. user: the USER name, which a bouncer
+        reads as user/network."""
         self.nick = nick
         self.lines: list[str] = []
         self.cond = threading.Condition()
@@ -81,10 +85,16 @@ class Peer:
         self.sock.settimeout(None)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
+        if caps:
+            self.send("CAP LS 302")
+            self.send(f"CAP REQ :{' '.join(caps)}")
         if password:
             self.send(f"PASS {password}")
         self.send(f"NICK {nick}")
-        self.send(f"USER {nick} 0 * :Fadim test peer")
+        self.send(f"USER {user or nick} 0 * :Fadim test peer")
+        if caps:
+            self.expect(lambda l: " CAP " in l and (" ACK " in l or " NAK " in l), "an answer to CAP REQ")
+            self.send("CAP END")
         self.expect(lambda l: f" 001 {nick} " in l, "registration")
         # Answer PINGs for the whole run.
 
@@ -554,12 +564,29 @@ class App:
         self.script_path = out.parent / f"{out.name}.probe"
         self.script_path.write_text(script)
         env = dict(os.environ, FADIM_TEST_HOME=str(home)) if home else None
+        # A session of its own, so stop() can end the runner and the app it started together.
         self.proc = subprocess.Popen([str(RUN_UI), str(app), str(probe), str(self.script_path), str(out), str(limit)],
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                                     start_new_session=True)
 
     def finish(self) -> tuple[int, str]:
         output, _ = self.proc.communicate()
         return self.proc.returncode, output
+
+    def stop(self) -> None:
+        """End the app if the driver gave up on it, so it cannot run on into the next scenario. The runner
+        and the app share a process group; wait until the group is empty, since the app takes a moment."""
+        if self.proc.poll() is not None:
+            return
+        group = self.proc.pid
+        os.killpg(group, signal.SIGTERM)
+        self.proc.communicate()
+        deadline = time.monotonic() + 10
+        while subprocess.run(["pgrep", "-g", str(group)], capture_output=True).returncode == 0:
+            if time.monotonic() > deadline:
+                os.killpg(group, signal.SIGKILL)
+                deadline = time.monotonic() + 10
+            time.sleep(0.1)
 
 
 # macOS keeps an app's preferences in the real ~/Library/Preferences under its bundle identifier,
@@ -1165,6 +1192,153 @@ def scenario_znc(ctx) -> list[str]:
             failures.append(f"Fadim did not ask ZNC for {cap}")
     if ">> CHATHISTORY" in debug or "*playback" in debug:
         failures.append("Fadim asked ZNC for history it does not offer")
+    return failures
+
+
+def scenario_soju(ctx) -> list[str]:
+    """Through soju, with two networks as two accounts and another client of the same user. The read
+    marker goes both ways: the other client marking a channel read clears Fadim's unread count, and
+    Fadim bringing the channel to the front tells the other client. History fetched after a reconnect
+    raises no alert and counts as unread only past the read marker. More missed lines than one history
+    page holds are all fetched, and a fetch cut part way through is finished after the reconnect with
+    nothing repeated or lost. The second network keeps its connection throughout."""
+    ergo = ctx.ergo()
+    sjpeer = ctx.peer("sjpeer", ergo.port)
+    sjpeer.send("JOIN #sone")
+    sjpeer.expect(lambda l: " 366 sjpeer #sone " in l, "sjpeer in #sone")
+    sypeer = ctx.peer("sypeer", ergo.port)
+    sypeer.send("JOIN #stwo")
+    sypeer.expect(lambda l: " 366 sypeer #stwo " in l, "sypeer in #stwo")
+    soju = ctx.soju(ergo.port, "fadim", "soju-pass-1")
+    admin = ctx.peer("fadim", soju.port, password="soju-pass-1", log_name="soju-admin")
+    for name, nick in (("one", "fadims1"), ("two", "fadims2")):
+        start = admin.mark()
+        admin.send(f"PRIVMSG BouncerServ :network create -addr irc+insecure://127.0.0.1:{ergo.port} -name {name} -nick {nick}")
+        admin.expect(lambda l: "created network" in l, f"soju creating network {name}", start=start)
+    # Network one goes through a relay that can cut the link part way through a history fetch.
+    relay = FaultProxy(ctx.work, "relay", soju.port)
+    ctx.servers.append(relay)
+
+    def say(peer: Peer, channel: str, word: str, numbers: range) -> None:
+        for n in numbers:
+            peer.send(f"PRIVMSG {channel} :{word} {n} end")
+
+    def time_of(peer: Peer, text: str, start: int = 0) -> str:
+        line = peer.expect(lambda l: l.endswith(f" :{text}"), text, start=start)
+        return re.search(r"(?:^@|;)time=([^; ]+)", line).group(1)
+
+    def after_time(stamp: str) -> None:
+        """Return once the clock is past a server time, so the next line the server stamps is later.
+        Read markers and history references are timestamps; lines sharing one cannot be told apart."""
+        moment = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")) + datetime.timedelta(milliseconds=2)
+        while datetime.datetime.now(datetime.timezone.utc) < moment:
+            time.sleep(0.001)
+
+    steps = [
+        "debug-log",
+        f"irc-account fadims1 127.0.0.1 {relay.port}", "irc-pref IRC:Use SSL=@bool:0",
+        "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/one", "irc-password soju-pass-1",
+        f"irc-account fadims2 127.0.0.1 {soju.port}", "irc-pref IRC:Use SSL=@bool:0",
+        "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/two", "irc-password soju-pass-1",
+        "irc-use fadims1", "irc-connect", "irc-use fadims2", "irc-connect",
+        "irc-use fadims1", "wait-online 30", "irc-join #sone", "wait-participant #sone 30 sjpeer",
+        "irc-use fadims2", "wait-online 30", "irc-join #stwo", "wait-participant #stwo 30 sypeer", "keep-connection",
+        "activate #stwo", "signal joined",
+        # Read on the other client: lines that arrived while #stwo was in front stop counting as unread.
+        "wait-text #sone 30 unread 3 end", "wait 1", "expect-unread #sone 3", "signal counted", "wait-file 30 marked",
+        "wait 2", "expect-unread #sone 0",
+        # Read here: bringing #sone to the front tells the other client.
+        "signal ready-fresh", "wait-text #sone 30 fresh 2 end", "wait 1", "expect-unread #sone 2",
+        "activate #sone", "wait-file 30 marker-seen", "activate #stwo",
+        "wait-text #sone 30 from the other client", "expect-count #sone 1 from the other client",
+        # Away: the history fetched after the reconnect counts as unread only past the read marker.
+        "irc-use fadims1", "irc-disconnect", "wait-offline 10", "signal detached", "wait-file 60 away-sent",
+        "irc-password soju-pass-1", "irc-connect", "wait-online 30", "wait-text #sone 30 fadims1: away mention", "wait 2",
+        "expect-count #sone 1 away 1 end", "expect-count #sone 1 fresh 1 end", "expect-unread #sone 3",
+        "expect-no-notification away mention",
+        # Away for longer than one history page; the fetch is cut part way through.
+        "irc-disconnect", "wait-offline 10", "signal detached-2", "wait-file 60 bulk-sent",
+        "irc-password soju-pass-1", "irc-connect", "wait-online 30", "wait-text #sone 120 bulk 300 end", "wait 3",
+        "signal fetched", "wait-text #sone 30 after 3 end",
+        "irc-use fadims2", "expect-connection-same", "wait-text #stwo 30 calm 6 end",
+        "save-text #sone soju-one.txt", "save-text #stwo soju-two.txt",
+        "irc-use fadims1", "irc-disconnect", "wait-offline 10",
+        "irc-use fadims2", "irc-disconnect", "wait-offline 10",
+    ]
+    app = ctx.app(probe_script(*steps), limit=360)
+    failures: list[str] = []
+    bulk_sent = 0.0
+    try:
+        ctx.wait_signal("joined", 90)
+        say(sypeer, "#stwo", "calm", range(1, 4))
+        other = ctx.peer("fadims1", soju.port, password="soju-pass-1", user="fadim/one",
+                         caps=["server-time", "message-tags", "draft/read-marker"], log_name="soju-other")
+        start = other.mark()
+        say(sjpeer, "#sone", "unread", range(1, 4))
+        unread_3 = time_of(other, "unread 3 end", start)
+        ctx.wait_signal("counted", 60)
+        other.send(f"MARKREAD #sone timestamp={unread_3}")
+        other.expect(lambda l: f"MARKREAD #sone timestamp={unread_3}" in l, "soju taking the read marker", start=start)
+        ctx.go("marked")
+        ctx.wait_signal("ready-fresh", 60)
+        start = other.mark()
+        say(sjpeer, "#sone", "fresh", range(1, 3))
+        fresh_2 = time_of(other, "fresh 2 end", start)
+        other.expect(lambda l: f"MARKREAD #sone timestamp={fresh_2}" in l, "Fadim's read marker reaching the other client",
+                     start=start, timeout=30)
+        ctx.go("marker-seen")
+        other.send("PRIVMSG #sone :from the other client")
+        say(sypeer, "#stwo", "calm", range(4, 7))
+        ctx.wait_signal("detached", 60)
+        start = other.mark()
+        say(sjpeer, "#sone", "away", range(1, 3))
+        away_2 = time_of(other, "away 2 end", start)
+        after_time(away_2)
+        say(sjpeer, "#sone", "away", range(3, 5))
+        sjpeer.send("PRIVMSG #sone :fadims1: away mention")
+        time_of(other, "fadims1: away mention", start)
+        other.send(f"MARKREAD #sone timestamp={away_2}")
+        other.expect(lambda l: f"MARKREAD #sone timestamp={away_2}" in l, "soju taking the second read marker", start=start)
+        ctx.go("away-sent")
+        ctx.wait_signal("detached-2", 60)
+        # Ten lines at a time, each ten later than the last, so the history pages can follow one another
+        # by time; ten that share a millisecond still meet a page boundary.
+        for first in range(1, 301, 10):
+            start = other.mark()
+            say(sjpeer, "#sone", "bulk", range(first, first + 10))
+            after_time(time_of(other, f"bulk {first + 9} end", start))
+        relay.cut_after("bulk 120 end")
+        bulk_sent = time.time()
+        ctx.go("bulk-sent")
+        ctx.wait_signal("fetched", 180)
+        say(sjpeer, "#sone", "after", range(1, 4))
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+
+    saved = ctx.out / "app"
+    one = (saved / "soju-one.txt").read_text(encoding="utf-8") if (saved / "soju-one.txt").exists() else ""
+    two = (saved / "soju-two.txt").read_text(encoding="utf-8") if (saved / "soju-two.txt").exists() else ""
+    failures += sequence_failures(one, r"\b(unread|fresh|away|bulk|after) (\d+) end",
+                                  {"unread": 3, "fresh": 2, "away": 4, "bulk": 300, "after": 3})
+    failures += [f"#stwo: {f}" for f in sequence_failures(two, r"\b(calm) (\d+) end", {"calm": 6})]
+    if "cut a connection after bulk 120 end" not in (relay.dir / "proxy.log").read_text():
+        failures.append("the history fetch was never cut part way through")
+    elif len(relay.attempts_since(bulk_sent)) < 2:
+        failures.append("Fadim did not reconnect after the history fetch was cut")
+    if relay.most_open > 1:
+        failures.append(f"Fadim held {relay.most_open} connections to soju at once")
+    home = saved / "home"
+    if chat_log_senders(home, "fadims1", "#sone").get("from the other client") != "fadims1":
+        failures.append("the other client's line is not logged as Fadim's own")
+    debug = "".join(log.read_text(errors="replace") for log in (home / "Library" / "Logs").rglob("*.log"))
+    requested = " ".join(re.findall(r"IRC 127\.0\.0\.1 >> CAP REQ :(.*)", debug)).split()
+    for cap in ("server-time", "batch", "draft/read-marker"):
+        if cap not in requested:
+            failures.append(f"Fadim did not ask soju for {cap}")
+    if "chathistory" not in requested and "draft/chathistory" not in requested:
+        failures.append("Fadim did not ask soju for chathistory")
     return failures
 
 class Listener:
@@ -1981,6 +2155,7 @@ SCENARIOS = {
     "reconnect": (scenario_reconnect, ["ergo"]),
     "certfp": (scenario_certfp, ["ergo", "openssl"]),
     "znc": (scenario_znc, ["ergo", "znc"]),
+    "soju": (scenario_soju, ["ergo", "soju", "sojudb"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
@@ -1998,6 +2173,7 @@ class Context:
         self.servers: list = []
         self.peers: list[Peer] = []
         self.crowds: list[Crowd] = []
+        self.apps: list[App] = []
         self.app_status: int | None = None
         self.app_output = ""
 
@@ -2019,8 +2195,9 @@ class Context:
         self.servers.append(server)
         return server
 
-    def peer(self, nick: str, port: int, password: str | None = None) -> Peer:
-        peer = Peer(nick, port, self.out / f"peer-{nick}.log", password)
+    def peer(self, nick: str, port: int, password: str | None = None, caps: list[str] | None = None,
+             user: str | None = None, log_name: str | None = None) -> Peer:
+        peer = Peer(nick, port, self.out / f"peer-{log_name or nick}.log", password, caps, user)
         self.peers.append(peer)
         return peer
 
@@ -2033,7 +2210,9 @@ class Context:
         # A launch on a kept home continues from the preferences the last one left.
         if home is None or not home.exists():
             clear_test_preferences()
-        return App(self.app_path, self.probe, self.out / "app", script, limit, home)
+        app = App(self.app_path, self.probe, self.out / "app", script, limit, home)
+        self.apps.append(app)
+        return app
 
     def wait_signal(self, name: str, timeout: float) -> None:
         path = self.out / "app" / f"signal-{name}"
@@ -2051,6 +2230,8 @@ class Context:
         self.app_output = output
 
     def close(self) -> None:
+        for app in self.apps:
+            app.stop()
         for peer in self.peers:
             peer.close()
         for crowd in self.crowds:
