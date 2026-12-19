@@ -34,6 +34,7 @@
 #define KEY_IRC_CONTACTS				@"IRC:Contacts"
 /// Newest message time seen per conversation, so replayed history is not shown twice.
 #define KEY_IRC_LAST_SEEN				@"IRC:Last Seen"
+#define KEY_IRC_LAST_SEEN_IDS			@"IRC:Last Seen IDs"
 
 typedef enum {
 	AIUnspecifiedOperation = 0,

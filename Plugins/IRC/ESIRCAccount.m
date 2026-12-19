@@ -47,6 +47,7 @@ static const NSTimeInterval FDReplyChatLifetime = 60.0;
 static const NSTimeInterval FDTypingTimeout = 6.0;
 /// Seconds between writes of the last-seen times to the preferences.
 static const NSTimeInterval FDLastSeenSaveDelay = 30.0;
+static const NSUInteger FDLastSeenIDLimit = 1000;
 
 @interface ESIRCAccount () <FDIRCSessionDelegate>
 @end
@@ -56,6 +57,7 @@ static const NSTimeInterval FDLastSeenSaveDelay = 30.0;
 	NSInteger _lastErrorCode;
 	NSString *_lastErrorDomain;
 	NSMutableDictionary<NSString *, NSDate *> *_lastSeen;
+	NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *_lastSeenIDs;
 	BOOL _lastSeenSaveScheduled;
 	NSMutableSet<NSString *> *_closingChannels;
 	AIChat *_replyChat;
@@ -81,6 +83,16 @@ static const NSTimeInterval FDLastSeenSaveDelay = 30.0;
 	if ([stored isKindOfClass:[NSDictionary class]]) {
 		[stored enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
 			if ([key isKindOfClass:[NSString class]] && [value isKindOfClass:[NSDate class]]) self->_lastSeen[key] = value;
+		}];
+	}
+	_lastSeenIDs = [NSMutableDictionary dictionary];
+	NSDictionary *storedIDs = [self preferenceForKey:KEY_IRC_LAST_SEEN_IDS group:GROUP_ACCOUNT_STATUS];
+	if ([storedIDs isKindOfClass:[NSDictionary class]]) {
+		[storedIDs enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
+			if (![key isKindOfClass:[NSString class]] || ![value isKindOfClass:[NSArray class]] || !self->_lastSeen[key]) return;
+			NSMutableSet *ids = [NSMutableSet set];
+			for (id msgid in value) if ([msgid isKindOfClass:[NSString class]]) [ids addObject:msgid];
+			self->_lastSeenIDs[key] = ids;
 		}];
 	}
 	_closingChannels = [NSMutableSet set];
@@ -440,12 +452,27 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	return _lastSeen[[self foldedName:conversation]];
 }
 
-- (void)noteSeen:(NSString *)conversation date:(NSDate *)date
+- (NSSet<NSString *> *)session:(FDIRCSession *)session lastSeenMessageIDsForConversation:(NSString *)conversation
+{
+	return [_lastSeenIDs[[self foldedName:conversation]] copy];
+}
+
+/// Remembers the newest time shown in a conversation, and the msgids shown at exactly that time. A message
+/// without a msgid at that time leaves the set as it is: the session skips such messages anyway.
+- (void)noteSeen:(NSString *)conversation date:(NSDate *)date msgid:(nullable NSString *)msgid
 {
 	if (!date) return;
 	for (NSString *key in @[[self foldedName:conversation], @"*"]) {
 		NSDate *existing = _lastSeen[key];
-		if (!existing || [date compare:existing] == NSOrderedDescending) _lastSeen[key] = date;
+		NSComparisonResult order = existing ? [date compare:existing] : NSOrderedDescending;
+		if (order == NSOrderedDescending) {
+			_lastSeen[key] = date;
+			_lastSeenIDs[key] = msgid.length ? [NSMutableSet setWithObject:msgid] : nil;
+		} else if (order == NSOrderedSame && msgid.length && _lastSeenIDs[key]) {
+			[_lastSeenIDs[key] addObject:msgid];
+			// Past this many in one millisecond, forget them and fall back to skipping that whole millisecond.
+			if (_lastSeenIDs[key].count > FDLastSeenIDLimit) [_lastSeenIDs removeObjectForKey:key];
+		}
 	}
 	if (!_lastSeenSaveScheduled) {
 		_lastSeenSaveScheduled = YES;
@@ -458,6 +485,9 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	_lastSeenSaveScheduled = NO;
 	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(saveLastSeen) object:nil];
 	[self setPreference:[_lastSeen copy] forKey:KEY_IRC_LAST_SEEN group:GROUP_ACCOUNT_STATUS];
+	NSMutableDictionary *ids = [NSMutableDictionary dictionary];
+	[_lastSeenIDs enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSSet *value, BOOL *stop) { ids[key] = value.allObjects; }];
+	[self setPreference:ids forKey:KEY_IRC_LAST_SEEN_IDS group:GROUP_ACCOUNT_STATUS];
 }
 
 - (void)chatBecameActive:(NSNotification *)notification
@@ -585,7 +615,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	}
 	NSString *target = [self targetForChat:inMessageObject.chat];
 	[_session sendMessage:text to:target action:action notice:NO];
-	[self noteSeen:target date:inMessageObject.date];
+	[self noteSeen:target date:inMessageObject.date msgid:nil];
 	return YES;
 }
 
@@ -659,7 +689,7 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 		NSDate *marker = _readMarkers[[self foldedName:message.conversation]];
 		if (!marker || [message.date compare:marker] == NSOrderedDescending) [chat incrementUnviewedContentCount];
 	}
-	[self noteSeen:message.conversation date:message.date];
+	[self noteSeen:message.conversation date:message.date msgid:message.msgid];
 }
 
 /// The default message font: message styles show their own font in its place.

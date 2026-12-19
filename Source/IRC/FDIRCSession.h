@@ -165,6 +165,9 @@ typedef NS_ENUM(NSInteger, FDIRCEventType) {
 @optional
 /// The newest message time already shown for a conversation, so history before it is not shown twice.
 - (nullable NSDate *)session:(FDIRCSession *)session lastSeenDateForConversation:(NSString *)conversation;
+/// The msgids of every message shown at that newest time. Several messages can share a millisecond; with
+/// these, history starts at that time and skips only them, so the others are not lost.
+- (nullable NSSet<NSString *> *)session:(FDIRCSession *)session lastSeenMessageIDsForConversation:(NSString *)conversation;
 /// Every line in and out, with passwords removed, for the debug log.
 - (void)session:(FDIRCSession *)session logLine:(NSString *)line outgoing:(BOOL)outgoing;
 @end

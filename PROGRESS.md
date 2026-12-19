@@ -118,8 +118,8 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 | --- | --- | --- |
 | Follows new messages at the bottom; never scrolls while you read | Done | commit d8d7f51; `busy` |
 | Bursts, ordering, grouping | Done | `busy`: 1,000 messages shown 1.0 s after the first was sent; commit a6adbce |
-| A slow screen never gets Fadim dropped | Done | `stall`: the main thread stops for 8 s during 1.2 MB of messages; before commit ad6eac8 the server dropped Fadim ("SendQ exceeded"), as it once did on CI |
-| Dedupe | Done | `bouncer`; unit `replayedMessagesWithTheSameTimeAllShow` |
+| A slow screen never gets Fadim dropped | Done | `stall`: the main thread stops for 8 s during 1.2 MB of messages at about 8 MB/s; 15 of 15 runs pass. With the reader on the main thread (before ad6eac8) the server drops Fadim ("SendQ exceeded") every time, as it once did on CI |
+| Dedupe | Done | `bouncer`; unit `replayedMessagesWithTheSameTimeAllShow`, and `replayKeepsMessagesThatShareTheLastSeenMillisecond` for messages sharing the last-seen millisecond across a reconnect |
 | Unicode, Arabic and bidirectional text | Done | `channel` sends Arabic; unit `FDBidiTests`; a snapshot shows it right-aligned |
 | WKWebView | Not done | docs/decisions.md |
 

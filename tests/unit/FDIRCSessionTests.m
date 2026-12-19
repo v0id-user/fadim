@@ -12,6 +12,7 @@
 @property (nonatomic) BOOL registered;
 @property (nonatomic) BOOL ready;
 @property (nonatomic) NSMutableDictionary<NSString *, NSDate *> *lastSeen;
+@property (nonatomic) NSMutableDictionary<NSString *, NSSet<NSString *> *> *lastSeenIDs;
 // Move last-seen forward for each delivered message, as ESIRCAccount does.
 @property (nonatomic) BOOL updatesLastSeen;
 @end
@@ -37,6 +38,7 @@
 		_events = [NSMutableArray array];
 		_messages = [NSMutableArray array];
 		_lastSeen = [NSMutableDictionary dictionary];
+		_lastSeenIDs = [NSMutableDictionary dictionary];
 	}
 	return self;
 }
@@ -51,6 +53,7 @@
 - (void)session:(FDIRCSession *)session didReceiveEvent:(FDIRCEvent *)event { [self.events addObject:event]; }
 - (void)session:(FDIRCSession *)session logLine:(NSString *)line outgoing:(BOOL)outgoing { if (outgoing) [self.logged addObject:line]; }
 - (NSDate *)session:(FDIRCSession *)session lastSeenDateForConversation:(NSString *)conversation { return self.lastSeen[conversation.lowercaseString]; }
+- (NSSet<NSString *> *)session:(FDIRCSession *)session lastSeenMessageIDsForConversation:(NSString *)conversation { return self.lastSeenIDs[conversation.lowercaseString]; }
 - (FDIRCEvent *)lastEventOfType:(FDIRCEventType)type
 {
 	for (FDIRCEvent *event in self.events.reverseObjectEnumerator) if (event.type == type) return event;
@@ -337,6 +340,25 @@ FD_TEST(replayedMessagesWithTheSameTimeAllShow)
 	[session handleLine:@"@batch=h2;time=2024-01-01T00:00:09.000Z;msgid=c :alice!a@h PRIVMSG #fadim :missed two"];
 	[session handleLine:@":srv BATCH -h2"];
 	FDExpectEqual(recorder.messages.count, 2);
+}
+
+FD_TEST(replayKeepsMessagesThatShareTheLastSeenMillisecond)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"batch server-time message-tags chathistory");
+	recorder.lastSeen[@"#fadim"] = [FDIRCMessage dateFromServerTime:@"2024-01-01T00:00:05.000Z"];
+	recorder.lastSeenIDs[@"#fadim"] = [NSSet setWithObject:@"a"];
+	[session handleLine:@":me!me@h JOIN #fadim"];
+	[session handleLine:@":srv 366 me #fadim :End of NAMES"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"CHATHISTORY AFTER #fadim timestamp=2024-01-01T00:00:04.999Z 100");
+
+	[session handleLine:@":srv BATCH +h1 chathistory #fadim"];
+	[session handleLine:@"@batch=h1;time=2024-01-01T00:00:05.000Z;msgid=a :alice!a@h PRIVMSG #fadim :shown before the drop"];
+	[session handleLine:@"@batch=h1;time=2024-01-01T00:00:05.000Z;msgid=b :alice!a@h PRIVMSG #fadim :same millisecond, missed"];
+	[session handleLine:@"@batch=h1;time=2024-01-01T00:00:05.000Z :alice!a@h PRIVMSG #fadim :no msgid, cannot tell"];
+	[session handleLine:@":srv BATCH -h1"];
+	FDExpectEqual(recorder.messages.count, 1);
+	FDExpectEqualObjects(recorder.messages[0].text, @"same millisecond, missed");
 }
 
 FD_TEST(bouncerReplayWithoutBatchIsHistory)

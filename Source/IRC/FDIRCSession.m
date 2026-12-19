@@ -934,6 +934,14 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	return nil;
 }
 
+- (nullable NSSet<NSString *> *)lastSeenMessageIDsForConversation:(NSString *)conversation
+{
+	if ([self.delegate respondsToSelector:@selector(session:lastSeenMessageIDsForConversation:)]) {
+		return [self.delegate session:self lastSeenMessageIDsForConversation:conversation];
+	}
+	return nil;
+}
+
 - (NSUInteger)historyLimit
 {
 	NSInteger limit = [_isupport[@"CHATHISTORY"] integerValue];
@@ -948,6 +956,9 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	[_historyRequested addObject:key];
 	NSDate *since = [self lastSeenForConversation:conversation];
 	NSString *limit = [NSString stringWithFormat:@"%lu", (unsigned long)[self historyLimit]];
+	// AFTER leaves out the reference time itself. When the account knows which messages it showed at that
+	// time, start a millisecond earlier and let isDuplicate: skip just those.
+	if (since && [self lastSeenMessageIDsForConversation:conversation].count) since = [since dateByAddingTimeInterval:-0.001];
 	if (since) {
 		[self sendCommand:@"CHATHISTORY" params:@[@"AFTER", conversation, [@"timestamp=" stringByAppendingString:[FDIRCMessage serverTimeFromDate:since]], limit]];
 	} else {
@@ -993,10 +1004,17 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	if (message.isHistory) {
 		id cutoff = _historyCutoffs[key];
 		if (!cutoff) {
-			cutoff = [self lastSeenForConversation:message.conversation] ?: [NSNull null];
+			NSDate *date = [self lastSeenForConversation:message.conversation];
+			cutoff = date ? @[date, [self lastSeenMessageIDsForConversation:message.conversation] ?: [NSSet set]] : [NSNull null];
 			_historyCutoffs[key] = cutoff;
 		}
-		if (cutoff != [NSNull null] && [message.date compare:cutoff] != NSOrderedDescending) return YES;
+		if (cutoff != [NSNull null]) {
+			NSComparisonResult order = [message.date compare:cutoff[0]];
+			if (order == NSOrderedAscending) return YES;
+			// At the last-seen time itself a message is new only when its msgid is known not to have been shown.
+			NSSet *shown = cutoff[1];
+			if (order == NSOrderedSame && (!shown.count || !message.msgid.length || [shown containsObject:message.msgid])) return YES;
+		}
 	} else {
 		[_historyCutoffs removeObjectForKey:key];
 	}
