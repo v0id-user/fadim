@@ -2681,6 +2681,171 @@ def scenario_sts(ctx) -> list[str]:
     return failures
 
 
+def write_chatlog(logs: Path, account: str, chat: str, when: datetime.datetime, lines: list[tuple[str, str]]) -> Path:
+    """A transcript as Fadim writes one: <logs>/IRC.<account>/<chat>/<chat> (<time>).chatlog/<chat> (<time>).xml,
+    private to the user, last changed at its last message."""
+    from xml.sax.saxutils import escape, quoteattr
+    stamp = when.strftime("%Y-%m-%dT%H.%M.%S%z")
+    bundle = logs / f"IRC.{account}" / chat / f"{chat} ({stamp}).chatlog"
+    bundle.mkdir(parents=True, exist_ok=True)
+    for folder in (logs, logs / f"IRC.{account}", logs / f"IRC.{account}" / chat, bundle):
+        folder.chmod(0o700)
+    body = [f'<?xml version="1.0" encoding="UTF-8" ?>\n<chat xmlns="http://purl.org/net/ulf/ns/0.4-02" account={quoteattr(account)} service="IRC" adiumversion="1.0" buildid="87">']
+    time_of = lambda n: (when + datetime.timedelta(seconds=n)).strftime("%Y-%m-%dT%H:%M:%S%z")
+    for n, (sender, text) in enumerate(lines):
+        body.append(f'<message sender={quoteattr(sender)} time="{time_of(n)}"><div>{escape(text)}</div></message>')
+    body.append("</chat>")
+    path = bundle / f"{chat} ({stamp}).xml"
+    path.write_text("\n".join(body), encoding="utf-8")
+    path.chmod(0o600)
+    last = (when + datetime.timedelta(seconds=len(lines))).timestamp()
+    for item in (path, bundle):
+        os.utime(item, (last, last))
+    return path
+
+
+def read_results(path: Path) -> list[str]:
+    return [row for row in path.read_text(encoding="utf-8").split("\n") if row] if path.exists() else []
+
+
+def scenario_logs(ctx) -> list[str]:
+    """Searching transcripts through the transcript viewer's own search field, across two accounts on
+    one server: English and Arabic words, a 5,000-message history, a channel transcript opened from
+    the results, a message received while logging was off, and a transcript the retention setting
+    removed. Each search must list each matching transcript once and nothing else. Fadim is then
+    launched again with its search index corrupted, and again with it deleted: both times the index
+    is rebuilt and the same searches give the same results."""
+    ergo = ctx.ergo()
+    home = ctx.out / "home"
+    logs = home / "Library" / "Application Support" / "Fadim" / "Users" / "Default" / "Logs"
+    index = home / "Library" / "Caches" / "Fadim" / "Default" / "Logs.index"
+    now = datetime.datetime.now().astimezone().replace(microsecond=0)
+    history = [("talker", f"line {n} of a long day") for n in range(5000)]
+    history[2500] = ("talker", "the needleword is buried here")
+    history[4000] = ("logone", "قهوة الصباح جاهزة")
+    write_chatlog(logs, "logone", "#big", now - datetime.timedelta(days=2), history)
+    write_chatlog(logs, "logone", "#old", now - datetime.timedelta(days=40), [("talker", "an oldtoken from long ago")])
+    failures: list[str] = []
+
+    talker = ctx.peer("talker", ergo.port)
+    talker.send("JOIN #fadimlog")
+    talker.expect(lambda l: " 366 talker #fadimlog " in l, "talker in #fadimlog")
+    searches = [
+        "log-search 120 zebra.txt zebracorn",
+        "log-search 60 arabic-one.txt الجميل",
+        "log-search 60 arabic-two.txt عليكم",
+        "log-search 60 needle.txt needleword",
+        "log-search 60 coffee.txt قهوة",
+        "log-search 60 ghost.txt ghostword",
+        "log-search 60 old.txt oldtoken",
+    ]
+    first = ctx.app(probe_script(
+        "app-pref Logging Keep Logs Days=@int:30",
+        f"irc-account logone 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #fadimlog",
+        "wait-participant #fadimlog 20 talker",
+        "signal joined",
+        "wait-text #fadimlog 20 مرحبا بالعالم الجميل",
+        "irc-type #fadimlog my own zebracorn line",
+        f"irc-account logtwo 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "signal two-online",
+        "wait-chat 20 talker",
+        "wait-text talker 20 السلام عليكم",
+        "app-pref Logging Enable Logging=@bool:0",
+        "signal unlogged",
+        "wait-text #fadimlog 20 ghostword",
+        "app-pref Logging Enable Logging=@bool:1",
+        "menu Window/Chat Transcript Viewer",
+        *searches,
+        "log-search 60 zebra-again.txt zebracorn",
+        "log-open 20 #fadimlog",
+        "expect-log-content مرحبا بالعالم الجميل",
+        "expect-log-content zebracorn says hello",
+        "irc-disconnect",
+        "irc-use logone",
+        "irc-disconnect",
+        "wait-offline 10",
+    ), limit=240, home=home, name="app-first")
+    try:
+        ctx.wait_signal("joined", 40)
+        talker.send("PRIVMSG #fadimlog :zebracorn says hello")
+        talker.send("PRIVMSG #fadimlog :مرحبا بالعالم الجميل")
+        ctx.wait_signal("two-online", 40)
+        talker.send("PRIVMSG logtwo :a zebracorn in private")
+        talker.send("PRIVMSG logtwo :السلام عليكم")
+        ctx.wait_signal("unlogged", 40)
+        talker.send("PRIVMSG #fadimlog :ghostword is not kept")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = first.finish()
+    ctx.record_app(status, output)
+    if status != 0:
+        failures.append(f"first launch: app probe exited {status}")
+    debug = home / "Library" / "Logs" / "Fadim Debug"
+
+    def keep_debug_log(name: str) -> None:
+        # Each launch starts the day's debug log afresh.
+        if debug.is_dir():
+            shutil.copytree(debug, ctx.out / name / "debug-log", dirs_exist_ok=True)
+
+    keep_debug_log("app-first")
+
+    expected = {
+        "zebra.txt": ["#fadimlog", "talker"], "zebra-again.txt": ["#fadimlog", "talker"],
+        "arabic-one.txt": ["#fadimlog"], "arabic-two.txt": ["talker"], "needle.txt": ["#big"],
+        "coffee.txt": ["#big"], "ghost.txt": [], "old.txt": [],
+    }
+
+    def check(folder: Path, launch: str, files: dict[str, list[str]]) -> None:
+        for name, chats in files.items():
+            rows = read_results(folder / name)
+            found = sorted(row.split(" | ")[0] for row in rows)
+            if found != sorted(chats):
+                failures.append(f"{launch}: {name[:-4]} found {rows or 'nothing'}, expected one result each for {chats or 'nothing'}")
+
+    check(ctx.out / "app-first", "first launch", expected)
+    if any(logs.rglob("#old*")):
+        failures.append("the 40-day-old transcript was not removed with Keep Logs set to 30 days")
+    kept = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in logs.rglob("*.xml"))
+    if "ghostword" in kept:
+        failures.append("a message received while logging was off was written to a transcript")
+    if kept.count("zebracorn says hello") != 1:
+        failures.append(f"the transcripts hold 'zebracorn says hello' {kept.count('zebracorn says hello')} times, not once")
+
+    # The index is damaged, then gone; both times Fadim rebuilds it and finds the same transcripts.
+    again = ["menu Window/Chat Transcript Viewer", "log-search 120 zebra.txt zebracorn", "log-search 60 arabic-one.txt الجميل",
+             "log-search 60 needle.txt needleword"]
+    for launch, damage in (("corrupt index", "corrupt"), ("missing index", "missing")):
+        if not index.exists():
+            failures.append(f"{launch}: there was no search index to damage at {index.relative_to(ctx.out)}")
+            break
+        if damage == "corrupt":
+            if index.is_dir():
+                for part in index.rglob("*"):
+                    if part.is_file():
+                        part.write_bytes(os.urandom(4096))
+            else:
+                index.write_bytes(os.urandom(65536))
+        elif index.is_dir():
+            shutil.rmtree(index)
+        else:
+            index.unlink()
+        app = ctx.app(probe_script(*again), limit=180, home=home, name=f"app-{damage}")
+        status, output = app.finish()
+        ctx.record_app(status, output)
+        keep_debug_log(f"app-{damage}")
+        if status != 0:
+            failures.append(f"{launch}: app probe exited {status}")
+        check(ctx.out / f"app-{damage}", launch, {key: expected[key] for key in ("zebra.txt", "arabic-one.txt", "needle.txt")})
+    return failures
+
+
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
     "tls-trust": (scenario_tls_trust, ["ergo"]),
@@ -2699,6 +2864,7 @@ SCENARIOS = {
     "services": (scenario_services, []),
     "features": (scenario_features, ["ergo"]),
     "sts": (scenario_sts, ["ergo"]),
+    "logs": (scenario_logs, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {

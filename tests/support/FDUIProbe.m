@@ -112,6 +112,12 @@
  *   app-pref <group> | <key>=<value>  the same, for a group whose name has spaces
  *   old-log <chat> <days>             write a chat log last changed that many days ago
  *   expect-log <chat> / wait-log-gone <s> <chat>
+ *   log-search <s> <file> <text>      type the text into the open transcript viewer's search field, wait until
+ *                                     its search and any indexing are done, and write each result row ("To |
+ *                                     From | Date") to <out>/<file>; the report gives the count and the seconds
+ *   log-open <s> <text>               select the result row with the text in a cell, as a click does, and
+ *                                     wait until the transcript shows
+ *   expect-log-content <text>         fail unless the shown transcript contains the text
  *   expect-no-notification <text>     fail if any notification so far contains the text
  *   wait-chat <s> <name>              wait until a chat with this name is open
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
@@ -549,6 +555,15 @@ static id FDPrefValue(NSString *value)
 	if ([value hasPrefix:@"@bool:"]) return @([[value substringFromIndex:6] boolValue]);
 	if ([value hasPrefix:@"@list:"]) return [[value substringFromIndex:6] componentsSeparatedByString:@","];
 	return value;
+}
+
+/// The open transcript viewer's window controller.
+static NSWindowController *FDLogViewer(void)
+{
+	for (NSWindow *window in NSApp.windows) {
+		if (window.isVisible && [window.windowController isKindOfClass:objc_getClass("AILogViewerWindowController")]) return window.windowController;
+	}
+	return nil;
 }
 
 static NSWindow *FDAlertWindow(void)
@@ -1170,6 +1185,61 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		NSDate *date = [NSDate dateWithTimeIntervalSinceNow:-[w[1] doubleValue] * 86400];
 		[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: date} ofItemAtPath:file error:NULL];
 		[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: date} ofItemAtPath:bundle error:NULL];
+	} else if ([command isEqualToString:@"log-search"]) {
+		NSArray *w = FDWords(argument, 2);
+		NSWindowController *viewer = FDLogViewer();
+		if (!viewer) { FDFail(@"the transcript viewer is not open"); return YES; }
+		NSSearchField *field = [viewer valueForKey:@"searchField_logs"];
+		NSTextField *progress = [viewer valueForKey:@"textField_progress"];
+		NSString *text = w[2];
+		field.stringValue = text;
+		CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+		[NSApp sendAction:field.action to:field.target from:field];
+		NSString *done = [NSString stringWithFormat:@"Search for '%@' complete", text];
+		NSString *file = w[1];
+		FDPollProblem([w[0] doubleValue], [NSString stringWithFormat:@"the search for %@ to finish", text], ^NSString *{
+			NSString *shown = progress.stringValue;
+			// The viewer can still show the last search as complete while it starts the next one.
+			BOOL busy = [[viewer valueForKey:@"searching"] boolValue] || [[[viewer valueForKey:@"plugin"] valueForKey:@"isIndexing"] boolValue];
+			if (![shown containsString:done] || busy) return [@"it shows: " stringByAppendingString:shown];
+			NSTableView *table = [viewer valueForKey:@"tableView_results"];
+			NSMutableArray *rows = [NSMutableArray array];
+			for (NSInteger row = 0; row < table.numberOfRows; row++) {
+				NSMutableArray *cells = [NSMutableArray array];
+				for (NSString *column in @[@"To", @"From", @"Date"]) {
+					NSTableColumn *tableColumn = [table tableColumnWithIdentifier:column];
+					id value = tableColumn ? [table.dataSource tableView:table objectValueForTableColumn:tableColumn row:row] : nil;
+					[cells addObject:[value description] ?: @""];
+				}
+				[rows addObject:[cells componentsJoinedByString:@" | "]];
+			}
+			[[rows componentsJoinedByString:@"\n"] writeToFile:[gOut stringByAppendingPathComponent:file] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+			FDReport([NSString stringWithFormat:@"log-search %@: %lu results in %.2fs", text, (unsigned long)rows.count, CFAbsoluteTimeGetCurrent() - start]);
+			return nil;
+		});
+		return NO;
+	} else if ([command isEqualToString:@"log-open"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSWindowController *viewer = FDLogViewer();
+		NSTableView *table = [viewer valueForKey:@"tableView_results"];
+		NSTextView *content = [viewer valueForKey:@"textView_content"];
+		NSInteger found = -1;
+		for (NSInteger row = 0; row < table.numberOfRows && found < 0; row++) {
+			for (NSTableColumn *column in table.tableColumns) {
+				id value = [table.dataSource tableView:table objectValueForTableColumn:column row:row];
+				if ([[value description] containsString:w[1]]) { found = row; break; }
+			}
+		}
+		if (found < 0) { FDFail([@"no transcript result shows " stringByAppendingString:w[1]]); return YES; }
+		content.string = @"";
+		[table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)found] byExtendingSelection:NO];
+		FDPoll([w[0] doubleValue], @"the transcript to show", ^BOOL{ return content.string.length > 0; });
+		return NO;
+	} else if ([command isEqualToString:@"expect-log-content"]) {
+		NSTextView *content = [FDLogViewer() valueForKey:@"textView_content"];
+		if (![content.string containsString:argument])
+			FDFail([NSString stringWithFormat:@"the transcript shown lacks \"%@\" (it begins \"%@\")", argument,
+			        [content.string substringToIndex:MIN((NSUInteger)200, content.string.length)]]);
 	} else if ([command isEqualToString:@"wait-log-gone"] || [command isEqualToString:@"expect-log"]) {
 		NSArray *w = FDWords(argument, 1);
 		NSString *chat = [[[objc_getClass("AILoggerPlugin") logBasePath] stringByAppendingPathComponent:@"IRC.probe"] stringByAppendingPathComponent:w[[command isEqualToString:@"expect-log"] ? 0 : 1]];
