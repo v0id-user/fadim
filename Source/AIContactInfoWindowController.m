@@ -42,16 +42,14 @@
 
 //Defines for the image files used by the toolbar segments
 #define INFO_SEGMENT_IMAGE (@"Personal.tiff")
-#define ADDRESS_BOOK_SEGMENT_IMAGE (@"get-info-address-book.tiff")
 #define EVENTS_SEGMENT_IMAGE (@"get-info-events.tiff")
 #define ADVANCED_SEGMENT_IMAGE (@"get-info-advanced.tiff")
 
 enum segments {
 	CONTACT_INFO_SEGMENT = 0,
-	CONTACT_ADDRESSBOOK_SEGMENT = 1,
-	CONTACT_EVENTS_SEGMENT = 2,
-	CONTACT_ADVANCED_SEGMENT = 3,
-	CONTACT_PLUGINS_SEGMENT = 4
+	CONTACT_EVENTS_SEGMENT = 1,
+	CONTACT_ADVANCED_SEGMENT = 2,
+	CONTACT_SEGMENT_COUNT = 3
 };
 
 @interface AIContactInfoWindowController (PRIVATE)
@@ -186,7 +184,7 @@ static AIContactInfoWindowController *sharedContactInfoInstance = nil;
 	selectedSegment = [[[adium preferenceController] preferenceForKey:KEY_INFO_SELECTED_CATEGORY
 																group:PREF_GROUP_WINDOW_POSITIONS] intValue];
 	
-	if (selectedSegment < 0 || selectedSegment > [inspectorToolbar numberOfColumns])
+	if (selectedSegment < 0 || selectedSegment >= [inspectorToolbar numberOfColumns])
 		selectedSegment = 0;
 
 	[inspectorToolbar selectCellAtRow:0 column:selectedSegment];
@@ -214,6 +212,14 @@ static AIContactInfoWindowController *sharedContactInfoInstance = nil;
 */
 - (void)setupToolbarSegments
 {	
+	// The nib has a fourth segment for Adium's Address Book pane; Fadim has no such pane.
+	while ([inspectorToolbar numberOfColumns] > CONTACT_SEGMENT_COUNT) {
+		[inspectorToolbar removeColumn:[inspectorToolbar numberOfColumns] - 1];
+	}
+	NSSize cellSize = [inspectorToolbar cellSize];
+	cellSize.width = floor(NSWidth([inspectorToolbar frame]) / CONTACT_SEGMENT_COUNT);
+	[inspectorToolbar setCellSize:cellSize];
+
 	int i;
 	for(i = 0; i < [inspectorToolbar numberOfColumns]; i++) {
 		NSString	*segmentLabel = nil;
@@ -223,10 +229,6 @@ static AIContactInfoWindowController *sharedContactInfoInstance = nil;
 			case CONTACT_INFO_SEGMENT:
 				segmentLabel = AILocalizedString(@"Status and Profile","This segment displays the status and profile information for the selected contact.");
 				segmentImage = [NSImage imageNamed:INFO_SEGMENT_IMAGE];
-				break;
-			case CONTACT_ADDRESSBOOK_SEGMENT:
-				segmentLabel = AILocalizedString(@"Contact Information", "This segment displays contact and alias information for the selected contact.");
-				segmentImage = [NSImage imageNamed:ADDRESS_BOOK_SEGMENT_IMAGE];
 				break;
 			case CONTACT_EVENTS_SEGMENT:
 				segmentLabel = AILocalizedString(@"Events", "This segment displays controls for a user to set up events for this contact.");

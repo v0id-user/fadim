@@ -45,7 +45,7 @@
 
 +(NSArray *)defaultPanes
 {
-	return [NSArray arrayWithObjects:@"AIInfoInspectorPane", @"AIAddressBookInspectorPane", @"AIEventsInspectorPane",
+	return [NSArray arrayWithObjects:@"AIInfoInspectorPane", @"AIEventsInspectorPane",
 			@"AIAdvancedInspectorPane", nil];
 }
 

@@ -50,6 +50,8 @@
  *   expect-notification <s> <text>    wait for a notification whose title or body contains the text
  *   save-menus <file>                 write the menu bar's menus and items to <out>/<file>
  *   menu-action <selector>            send a menu action, as choosing its menu item does
+ *   get-info <chat>                   open the Get Info window for the chat's contact
+ *   expect-control-text <title> | <text>  fail unless a label or button in that window shows the text
  *   expect-no-notification <text>     fail if any notification so far contains the text
  *   wait-chat <s> <name>              wait until a chat with this name is open
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
@@ -66,6 +68,7 @@
 #import <WebKit/WebKit.h>
 #import <dlfcn.h>
 #import <mach/mach.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #import <sys/resource.h>
 
@@ -204,6 +207,19 @@ static void FDCountEvents(void)
 }
 
 /// An open chat by channel name, nick or display name.
+static BOOL FDViewShowsText(NSView *view, NSString *text)
+{
+	if (view.hidden) return NO;
+	NSString *shown = nil;
+	if ([view isKindOfClass:[NSTextField class]]) shown = ((NSTextField *)view).stringValue;
+	else if ([view isKindOfClass:[NSButton class]]) shown = ((NSButton *)view).title;
+	if (shown && [shown rangeOfString:text].location != NSNotFound) return YES;
+	for (NSView *subview in view.subviews) {
+		if (FDViewShowsText(subview, text)) return YES;
+	}
+	return NO;
+}
+
 static id FDChat(NSString *name)
 {
 	for (id chat in [[FDAdium() chatController] openChats]) {
@@ -469,6 +485,20 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			return NO;
 		});
 		return NO;
+	} else if ([command isEqualToString:@"get-info"]) {
+		id object = [FDChat(argument) valueForKey:@"listObject"];
+		Class inspector = objc_getClass("AIContactInfoWindowController");
+		if (object && inspector) ((id (*)(id, SEL, id))objc_msgSend)(inspector, NSSelectorFromString(@"showInfoWindowForListObject:"), object);
+		else FDFail([@"no contact to inspect for " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"expect-control-text"]) {
+		NSRange bar = [argument rangeOfString:@" | "];
+		NSString *title = bar.location == NSNotFound ? @"" : [argument substringToIndex:bar.location];
+		NSString *text = bar.location == NSNotFound ? argument : [argument substringFromIndex:NSMaxRange(bar)];
+		BOOL found = NO;
+		for (NSWindow *window in NSApp.windows) {
+			if (window.visible && [window.title isEqualToString:title] && FDViewShowsText(window.contentView, text)) found = YES;
+		}
+		if (!found) FDFail([NSString stringWithFormat:@"no visible control in \"%@\" shows %@", title, text]);
 	} else if ([command isEqualToString:@"menu-action"]) {
 		if (![NSApp sendAction:NSSelectorFromString(argument) to:nil from:nil]) FDFail([@"nothing handled " stringByAppendingString:argument]);
 	} else if ([command isEqualToString:@"save-menus"]) {
