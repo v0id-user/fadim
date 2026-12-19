@@ -181,6 +181,14 @@
 	function scrollToBottom() {
 		if ( intervall_scroll ) clearInterval( intervall_scroll );
 		followingBottom = true;
+		// A view in a tab behind another, or in a covered window, is hidden and its timers barely run: the
+		// animation would stay where it was and play out when the reader comes back. Go straight to the
+		// newest message instead, as the other styles do.
+		if ( document.hidden ) {
+			window.scrollTo(0, document.body.scrollHeight);
+			lastScrollY = window.scrollY;
+			return;
+		}
 		scrolled_to = window.scrollY;
 		intervall_scroll = setInterval( function() {
 			// The reader, or the view putting back their place, moved it since the last step or stopped it

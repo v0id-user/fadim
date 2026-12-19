@@ -2231,6 +2231,8 @@ LAST_MESSAGE_SHOWN_JS = (
     " while (last && !last.offsetHeight) last = last.previousElementSibling;"
     " return !!last && last.getBoundingClientRect().bottom <= innerHeight + 1; })()"
 )
+# The probe's expect-at-bottom test, for wait-js: a view just shown is laid out again before it settles.
+AT_BOTTOM_JS = "window.innerHeight + window.scrollY >= document.body.scrollHeight - 4"
 STYLES = ["Gone Dark", "Mockie", "Renkoo", "Smooth Operator", "Stockholm", "minimal_mod", "yMous"]
 
 
@@ -2326,8 +2328,11 @@ def scenario_recovery(ctx) -> list[str]:
             "select #home",
             f"signal joined-{i}",
             f"wait-text {channel} 60 rec {RECOVERY_LINES} end",
-            # The reader comes back to the channel and scrolls up; a view scrolls only while on screen.
+            f"wait-text {channel} 60 aside {RECOVERY_LINES // 50} end",
+            # The reader comes back to the channel, finds the newest line at the bottom, and scrolls up; a
+            # view scrolls only while on screen.
             f"select {channel}",
+            f"wait-js {channel} 5 {AT_BOTTOM_JS}",
             f"scroll {channel} up 300",
             "wait 1",
             f"expect-not-at-bottom {channel}",
