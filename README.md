@@ -36,7 +36,8 @@ under the GNU GPL version 2 or later, like Adium; see [License.txt](License.txt)
 - Reconnects after a network change or sleep
 - Notifications in Notification Center for private messages and mentions you
   have not seen
-- Local chat logs with search, in a folder only you can read
+- Local chat logs with search, in a folder only you can read, kept forever or for
+  as long as you choose in General preferences
 - `irc://` and `ircs://` links open the channel or chat. Fadim becomes the
   default IRC app only if you ask it to in Preferences.
 
@@ -63,8 +64,9 @@ open build/Debug/Fadim.app
 `build/Release/Fadim.app`. The app is signed ad hoc, so macOS asks before it
 first opens a copy downloaded from elsewhere.
 
-Fadim keeps its settings in `~/Library/Application Support/Fadim` and its
-preferences under `io.github.v0id-user.fadim`. It never reads or writes Adium's
+Fadim keeps its settings and logs in `~/Library/Application Support/Fadim`, its
+log search index in `~/Library/Caches/Fadim` and its preferences under
+`io.github.v0id-user.fadim`. It never reads or writes Adium's
 data, so the two apps can be installed side by side.
 
 ## Test
@@ -74,8 +76,8 @@ make unit-test
 make irc-test
 ```
 
-`make unit-test` runs the IRC engine's tests: parsing, formatting, sessions and
-bidirectional text. `make irc-test` starts the built app against IRC servers
+`make unit-test` runs the IRC engine's tests (parsing, formatting, sessions and
+bidirectional text) and the log retention tests. `make irc-test` starts the built app against IRC servers
 running on 127.0.0.1 and checks what it shows. It needs `ergo` (and `soju` and
 `sojudb` for the bouncer test) on `PATH`, and [uv](https://docs.astral.sh/uv/).
 See [tests/README.md](tests/README.md).
