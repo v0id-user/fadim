@@ -53,7 +53,7 @@ Scenarios (name one or more after the output folder to run only those):
 
 | Scenario | What it checks |
 | --- | --- |
-| `channel` | Join, topic, colors, a mention and its notification, Arabic text, `/me`, a `%_uptime` script keyword, a private chat, Get Info, joins and quits, `+o`, `/topic`, `/nick`, the menus' names, the About box, the General pane and log retention, the Messages pane and its style preview, a jump back to the mention's mark, that the support folder, logs and caches folder are private, and that nothing is written to Adium's caches |
+| `channel` | Join, topic, colors, a mention and its notification, Arabic text, `/me`, a `%_uptime` script keyword, a private chat, Get Info, joins and quits, `+o`, `/topic`, `/nick`, the menus' names, the About box, the General pane and log retention, the Messages pane and its style preview, a jump back to the mention's mark, that no menu shows an item twice or one whose action nothing implements and that Status offers no Invisible, that the support folder, logs and caches folder are private, and that nothing is written to Adium's caches |
 | `tls-trust` | A self-signed certificate stops the connection with an alert; Don't Connect leaves the account offline, Trust and Connect connects |
 | `sasl` | SASL PLAIN login to a registered account, confirmed by the server's WHOIS reply |
 | `bouncer` | soju history replay: each message once, in order, with no events or notifications; a live mention after replay notifies |

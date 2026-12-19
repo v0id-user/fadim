@@ -20,22 +20,21 @@ make irc-test        # needs ergo and soju; see tests/README.md
 Open work, in the order it is being done. Each item is closed only with evidence
 in the tables below.
 
-1. The Edit menu shows Start Dictation twice and Emoji & Symbols three times.
-2. Reconnection: server disconnects, temporary failures, backoff, rejoin, SASL after
+1. Reconnection: server disconnects, temporary failures, backoff, rejoin, SASL after
    reconnect, no duplicate connections or messages, several networks at once with
    independent failures, simulated sleep/wake and network path changes.
-3. IRC features through the app: nick completion, channel list, autojoin, connect
+2. IRC features through the app: nick completion, channel list, autojoin, connect
    commands, join/part/quit visibility, MONITOR, WHO, NickServ and ChanServ,
    SASL EXTERNAL with a client certificate chosen in the account settings, STS.
-4. Bouncers with real servers: soju and ZNC (buffer playback, `znc.in/playback`,
+3. Bouncers with real servers: soju and ZNC (buffer playback, `znc.in/playback`,
    reconnects, several clients and networks).
-5. Log search through the app: indexing, results, Arabic, several accounts,
+4. Log search through the app: indexing, results, Arabic, several accounts,
    retention, a missing or corrupt index, no secrets in logs or the index.
-6. A Fadim application icon in the classic Mac OS X style.
-7. An explicit, non-destructive import from an Adium profile.
-8. Measurements: scrolling frame rate, rendering latency, long runs, thousands of
+5. A Fadim application icon in the classic Mac OS X style.
+6. An explicit, non-destructive import from an Adium profile.
+7. Measurements: scrolling frame rate, rendering latency, long runs, thousands of
    members, repeated connections and windows.
-9. Quality pass (dead code, warnings, leaks) and documentation; the final CI run.
+8. Quality pass (dead code, warnings, leaks) and documentation; the final CI run.
 
 ## Requirements
 
@@ -66,6 +65,7 @@ in the tables below.
 | Adium's windows, toolbar, tabs, member list, styles, sounds, emoticons kept | Done | the snapshots each integration run saves (`<out>/<scenario>/*.png`) |
 | No flattening or monochrome redesign in dark mode | Done | `NSRequiresAquaSystemAppearance`; snapshots taken in dark mode show the light Aqua windows |
 | Fadim's name in menus and the About box | Done | `channel` scenario checks the menus; About box snapshot |
+| No menu item shown twice, none that can never work | Done | `channel` runs `check-menus` once connected: no menu shows two items that look and act the same, and every item's action is implemented. The Edit menu's apparent extra Start Dictation and Emoji & Symbols were AppKit's hidden shortcut items, which a minimal Cocoa app gets too; `save-menus` now marks them (commit 3ae3e26). Status no longer offers Invisible, which IRC cannot honor (commit f9f45f6) |
 | Fadim's name in every window and translation | Done | commit 772b257 renamed it in all nibs and strings files; `plutil -lint` passes on all 120 strings files |
 | Get Info window | Done | `channel` opens it and checks it shows the contact's fields (commit d1fba34) |
 | AppleScript `%_` keywords | Done | `channel` sends `%_uptime` and the peer receives the uptime (commit 5cf6cce) |

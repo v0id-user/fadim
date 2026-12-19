@@ -13,6 +13,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
 - The Sparkle updater and its preferences, Growl, the help book, the Xtras web
   downloader and the `.AdiumPlugin` loader
 - Contact authorization requests (IRC has none)
+- The Invisible status: IRC cannot hide that you are online, and choosing it
+  only set an away message reading "Invisible"
 - Menu items for updates, donations, forums and feedback
 
 ## New
