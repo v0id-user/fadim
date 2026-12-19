@@ -116,6 +116,7 @@
  *   wait-chat <s> <name>              wait until a chat with this name is open
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
  *   expect-alert <s> <text>           wait for a modal alert whose message contains the text
+ *   expect-no-alert <text>            fail if any window on screen shows the text
  *   alert-button <title>              press a button of the open modal alert
  *   signal <name>                     create <out>/signal-<name> for the test driver
  *   wait-file <s> <name>              wait for the test driver to create <out>/go-<name>
@@ -1240,6 +1241,10 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			return window && [FDWindowText(window.contentView) containsString:text];
 		});
 		return NO;
+	} else if ([command isEqualToString:@"expect-no-alert"]) {
+		for (NSWindow *window in [FDVisibleWindows() arrayByAddingObjectsFromArray:NSApp.modalWindow ? @[NSApp.modalWindow] : @[]]) {
+			if ([FDWindowText(window.contentView) containsString:argument]) FDFail([@"a window shows " stringByAppendingString:argument]);
+		}
 	} else if ([command isEqualToString:@"signal"]) {
 		[[NSData data] writeToFile:[gOut stringByAppendingPathComponent:[@"signal-" stringByAppendingString:argument]] atomically:YES];
 	} else if ([command isEqualToString:@"wait-file"]) {

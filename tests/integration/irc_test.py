@@ -482,6 +482,8 @@ class FaultProxy:
         self.resetting = False
         self.cut_marker: bytes | None = None
         self.listeners: list[socket.socket] = []
+        # What the client sent on each connection relayed, in order.
+        self.from_client: list[bytearray] = []
         self.log = (self.dir / "proxy.log").open("w", encoding="utf-8")
         self.listen()
 
@@ -539,14 +541,16 @@ class FaultProxy:
                 continue
             pair = [client, upstream]
             ended = threading.Event()
+            sent = bytearray()
             with self.lock:
+                self.from_client.append(sent)
                 self.pairs.append(pair)
                 self.open_now += 1
                 self.most_open = max(self.most_open, self.open_now)
                 open_now = self.open_now
             self.note(f"relaying a connection ({open_now} open)")
             for source, sink, downstream in ((client, upstream, False), (upstream, client, True)):
-                threading.Thread(target=self._pump, args=(source, sink, pair, ended, downstream), daemon=True).start()
+                threading.Thread(target=self._pump, args=(source, sink, pair, ended, downstream, sent), daemon=True).start()
 
     def cut_after(self, marker: str) -> None:
         """End the connection right after the line holding the marker reaches Fadim, as a link that
@@ -555,7 +559,7 @@ class FaultProxy:
             self.cut_marker = marker.encode()
 
     def _pump(self, source: socket.socket, sink: socket.socket, pair: list[socket.socket], ended: threading.Event,
-              downstream: bool) -> None:
+              downstream: bool, sent: bytearray) -> None:
         tail = b""
         try:
             while True:
@@ -564,6 +568,8 @@ class FaultProxy:
                     break
                 with self.lock:
                     marker = self.cut_marker if downstream else None
+                    if not downstream:
+                        sent.extend(data)
                 if marker:
                     # The marker may straddle two reads: look in the end of the last one too.
                     previous, tail = tail, data[-len(marker):]
@@ -2282,13 +2288,13 @@ def scenario_reconnect(ctx) -> list[str]:
 
 
 
-def secrets_left(ctx, secrets: list[str]) -> list[str]:
+def secrets_left(ctx, secrets: list[str], folders: list[Path] | None = None) -> list[str]:
     """Where any of the secrets appears in what the test app kept: its home (chat logs, the search
     index, caches, its debug log), its output, the message view text the probe saved, and the test
-    copy's preferences. The probe's own report is left out, since it repeats the commands it ran."""
+    copy's preferences. The probe's own report and script are left out, since they repeat the
+    commands it ran. folders: where the launches kept their files, when not in the usual "app"."""
     found = []
-    folder = ctx.out / "app"
-    for path in sorted(folder.rglob("*")):
+    for path in sorted(path for folder in folders or [ctx.out / "app"] for path in folder.rglob("*")):
         if not path.is_file() or path.name == "report.txt" or path.suffix in (".png", ".probe"):
             continue
         data = path.read_bytes()
@@ -2555,6 +2561,126 @@ def scenario_features(ctx) -> list[str]:
     return failures
 
 
+def scenario_sts(ctx) -> list[str]:
+    """A server that requires TLS (IRCv3 sts). On plaintext Fadim sends nothing but CAP LS before it
+    closes and reconnects over TLS to the advertised port; there, a certificate the system does not
+    trust is refused with no way to accept it, and a fingerprint the user pinned is accepted. The
+    policy then holds across a relaunch: no plaintext connection is made, and when TLS cannot be
+    reached Fadim does not fall back to plaintext. When the server advertises a duration of 0, the
+    policy ends and the next connect starts with plaintext again."""
+    # Relays in front of both ports count connections and keep what Fadim sent on each.
+    plain = FaultProxy(ctx.work, "plain-relay", 0)
+    secure = FaultProxy(ctx.work, "tls-relay", 0)
+    ctx.servers.extend([plain, secure])
+
+    def require_tls(config: dict) -> None:
+        config["server"]["sts"] = {"enabled": True, "port": secure.port, "duration": "1h", "preload": False}
+
+    ergo = ctx.ergo(configure=require_tls)
+    plain.upstream_port, secure.upstream_port = ergo.port, ergo.tls_port
+    fingerprint = pem_fingerprint((ergo.dir / "fullchain.pem").read_text())
+    # The password Fadim must not send over plaintext logs it in with SASL once it is on TLS.
+    owner = ctx.peer("fadimsts", ergo.port)
+    owner.send("PRIVMSG NickServ :REGISTER sts-pass-1")
+    owner.expect(lambda l: "NickServ" in l and "created" in l.lower(), "account registration")
+    owner.close()
+    home = ctx.out / "home"
+    failures: list[str] = []
+
+    first = ctx.app(probe_script(
+        f"irc-account fadimsts 127.0.0.1 {plain.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-password sts-pass-1",
+        "irc-connect",
+        "wait 4",
+        "wait-offline 10",
+        "expect-no-alert can't verify the identity",
+        "signal refused",
+        "wait-file 30 pin",
+        f"irc-pref IRC:Trusted Certificates=@list:{fingerprint}",
+        "irc-connect",
+        "wait-online 20",
+        "irc-disconnect",
+        "wait-offline 10",
+    ), home=home, name="app-first")
+    try:
+        ctx.wait_signal("refused", 40)
+        if len(plain.from_client) != 1:
+            failures.append(f"first connect: expected one plaintext connection, saw {len(plain.from_client)}")
+        if not secure.from_client:
+            failures.append("Fadim never reconnected over TLS to the advertised port")
+        ctx.go("pin")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = first.finish()
+    ctx.record_app(status, output)
+    if status != 0:
+        failures.append(f"first launch: app probe exited {status}")
+    sent = [bytes(data) for data in plain.from_client]
+    if sent and sent[0] != b"CAP LS 302\r\n":
+        failures.append(f"over plaintext Fadim sent more than CAP LS: {sent[0][:200]!r}")
+    if len(plain.from_client) != 1:
+        failures.append(f"after trusting the certificate Fadim used plaintext again: {len(plain.from_client)} plaintext connections")
+
+    # Relaunched, the policy still holds; with TLS unreachable there is no plaintext fallback.
+    second = ctx.app(probe_script(
+        "irc-use fadimsts",
+        "irc-password sts-pass-1",
+        "irc-connect",
+        "wait-online 20",
+        "irc-disconnect",
+        "wait-offline 10",
+        "signal offline",
+        "wait-file 30 tls-down",
+        "irc-connect",
+        "wait 6",
+        "expect-no-alert can't verify the identity",
+        "signal tried",
+        "wait-file 30 duration-zero",
+        "irc-disconnect",
+        "wait-offline 10",
+        "irc-connect",
+        "wait-online 30",
+        "irc-disconnect",
+        "wait-offline 10",
+        "irc-connect",
+        "wait-online 20",
+        "irc-disconnect",
+        "wait-offline 10",
+    ), limit=180, home=home, name="app-second")
+    try:
+        ctx.wait_signal("offline", 40)
+        if len(plain.from_client) != 1:
+            failures.append(f"after a relaunch Fadim used plaintext despite the policy: {len(plain.from_client)} plaintext connections")
+        secure.refuse()
+        ctx.go("tls-down")
+        ctx.wait_signal("tried", 30)
+        if len(plain.from_client) != 1:
+            failures.append(f"with TLS unreachable Fadim fell back to plaintext: {len(plain.from_client)} plaintext connections")
+        secure.listen()
+        # The server now says the policy is over.
+        config_path = ergo.dir / "ircd.yaml"
+        config = yaml.safe_load(config_path.read_text())
+        config["server"]["sts"]["duration"] = "0"
+        config_path.write_text(yaml.safe_dump(config))
+        ergo.proc.send_signal(signal.SIGHUP)
+        time.sleep(1)
+        ctx.go("duration-zero")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = second.finish()
+    ctx.record_app(status, output)
+    if status != 0:
+        failures.append(f"second launch: app probe exited {status}")
+    # Once the policy ended, the last connect began with plaintext and was moved to TLS again.
+    if len(plain.from_client) != 2:
+        failures.append(f"after the policy ended, expected one more plaintext connection, saw {len(plain.from_client) - 1}")
+    elif bytes(plain.from_client[1]) != b"CAP LS 302\r\n":
+        failures.append(f"over plaintext Fadim sent more than CAP LS: {bytes(plain.from_client[1])[:200]!r}")
+    failures.extend(secrets_left(ctx, ["sts-pass-1"], [ctx.out / "app-first", ctx.out / "app-second", home]))
+    return failures
+
+
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
     "tls-trust": (scenario_tls_trust, ["ergo"]),
@@ -2572,6 +2698,7 @@ SCENARIOS = {
     "soju": (scenario_soju, ["ergo", "soju", "sojudb"]),
     "services": (scenario_services, []),
     "features": (scenario_features, ["ergo"]),
+    "sts": (scenario_sts, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
