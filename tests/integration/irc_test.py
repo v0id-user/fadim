@@ -799,8 +799,10 @@ def scenario_busy(ctx) -> list[str]:
                 peer.send(f"PING :busy-{n}")
                 peer.expect(lambda l: " PONG " in l and l.split()[-1].lstrip(":") == f"busy-{n}",
                             f"the PONG after line {n}", start=mark)
+        sent = time.time() - start
         ctx.wait_signal("burst-shown", 200)
-        print(f"  busy: {members} members; {burst} messages on screen {time.time() - start:.1f}s after the first was sent")
+        print(f"  busy: {members} members; {burst} messages sent over {sent:.1f}s and on screen "
+              f"{time.time() - start:.1f}s after the first was sent")
         ctx.wait_signal("reading", 60)
         peer.send("PRIVMSG #busy :written while reading")
     except Failure as error:
