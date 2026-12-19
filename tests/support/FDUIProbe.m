@@ -38,7 +38,8 @@
  *   expect-unread <chat> <n>          fail unless the chat has n unviewed messages
  *   expect-flag <chat> <nick> <op|voice|none>
  *   save-text <chat> <file>           write the message view's text to the out folder
- *   stats <label>                     report memory footprint and CPU time used so far
+ *   stats <label>                     report memory footprint and CPU time used so far, and the
+ *                                     footprint of the WebContent processes behind open web views
  *   startup                           report the seconds from process start to Fadim's "finished loading"
  *   block-main <s>                    keep the main thread busy for that long, as a slow machine would
  *   events                            report the contact-alert events generated so far
@@ -47,6 +48,11 @@
  *   scroll <chat> <top|bottom|up N>   scroll the message view
  *   expect-at-bottom <chat> / expect-not-at-bottom <chat>
  *   js <chat> <expression>            report the value of a JavaScript expression in the message view
+ *   wait-js <chat> <s> <expression>   wait until the JavaScript expression is true in the message view
+ *   marks <chat>                      report the message view's marks and which way they lie
+ *   expect-previous-mark <chat>       fail unless a mark lies above the visible part of the view
+ *   jump-previous-mark <chat>         scroll to the previous mark, as Previous Mark in the menu does
+ *   user-edit-topic <chat> <text>     double-click the topic, type the text and press Return, as a user
  *   view-state <chat>                 report the message view's queue length and readiness
  *   expect-js <chat> <expression>     fail unless the JavaScript expression is true in the message view
  *   expect-notification <s> <text>    wait for a notification whose title or body contains the text
@@ -56,7 +62,8 @@
  *   expect-control-text <title> | <text>  fail unless a label or button in that window shows the text
  *   expect-no-control-text <title> | <text>  fail if a visible label or button in that window shows the text
  *   prefs <pane>                      open Preferences at a pane ("General", "Accounts", ...)
- *   app-pref <group> <key>=<value>    set an application preference, as irc-pref does for the account
+ *   app-pref <group> <key>=<value>    set an application preference, as irc-pref does for the account;
+ *   app-pref <group> | <key>=<value>  the same, for a group whose name has spaces
  *   old-log <chat> <days>             write a chat log last changed that many days ago
  *   expect-log <chat> / wait-log-gone <s> <chat>
  *   expect-no-notification <text>     fail if any notification so far contains the text
