@@ -457,10 +457,6 @@ typedef enum {
  * This is, for example, the AIWebKitMessageViewController.
  */
 @protocol AIMessageDisplayController <NSObject>
-- (void)setChatContentSource:(NSString *)source;
-- (NSString *)chatContentSource;
-- (NSString *)contentSourceName; // Unique name for this particular style of "content source".
-
 - (NSView *)messageView;
 - (NSView *)messageScrollView;
 - (void)messageViewIsClosing;

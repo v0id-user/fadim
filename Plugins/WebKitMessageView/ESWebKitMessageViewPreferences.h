@@ -17,7 +17,7 @@
 #import <Adium/AIPreferencePane.h>
 #import "AIWebKitMessageViewPlugin.h"
 
-@class ESWebView, AIContentObject, AIAutoScrollView, AIWebKitPreviewMessageViewController;
+@class FDMessageWebView, AIContentObject, AIAutoScrollView, AIWebKitPreviewMessageViewController;
 @class JVFontPreviewField, AIImageViewWithImagePicker;
 
 /*!
@@ -50,7 +50,7 @@
 	IBOutlet	NSView						*view_previewLocation;
 	NSMutableDictionary						*previewListObjectsDict;
 	AIWebKitPreviewMessageViewController	*previewController;
-	ESWebView								*preview;
+	FDMessageWebView						*preview;
 	
 	BOOL							viewIsOpen;
 }

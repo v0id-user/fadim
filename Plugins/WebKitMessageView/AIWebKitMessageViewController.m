@@ -18,8 +18,8 @@
 #import "AIWebkitMessageViewStyle.h"
 #import "AIWebKitMessageViewPlugin.h"
 #import "ESWebKitMessageViewPreferences.h"
-#import "AIWebKitDelegate.h"
-#import "ESWebView.h"
+#import "FDMessageViewResources.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Adium/AIContactControllerProtocol.h>
 #import <Adium/AIContentControllerProtocol.h>
 #import <Adium/AIMenuControllerProtocol.h>
@@ -46,8 +46,6 @@
 #import <AIUtilities/AIPasteboardAdditions.h>
 #import <AIUtilities/AIStringAdditions.h>
 #import <AIUtilities/AIAttributedStringAdditions.h>
-#import <AIUtilities/JVMarkedScroller.h>
-#import <objc/objc-runtime.h>
 
 #define KEY_WEBKIT_CHATS_USING_CACHED_ICON @"WebKit:Chats Using Cached Icon"
 
@@ -64,7 +62,9 @@
 - (void)processQueuedContent;
 - (void)_processContentObject:(AIContentObject *)content willAddMoreContentObjects:(BOOL)willAddMoreContentObjects;
 - (void)_appendContent:(AIContentObject *)content similar:(BOOL)contentIsSimilar willAddMoreContentObjects:(BOOL)willAddMoreContentObjects replaceLastContent:(BOOL)replaceLastContent;
-- (void)_setDocumentReady;
+- (void)queueScript:(NSString *)script;
+- (void)flushScripts;
+- (void)webViewIsReady;
 
 - (NSString *)_webKitBackgroundImagePathForUniqueID:(NSInteger)uniqueID;
 - (NSString *)_webKitUserIconPathForObject:(AIListObject *)inObject;
@@ -79,21 +79,13 @@
 - (void)sourceOrDestinationChanged:(NSNotification *)notification;
 - (BOOL)shouldHandleDragWithPasteboard:(NSPasteboard *)pasteboard;
 - (void)enqueueContentObject:(AIContentObject *)contentObject;
-- (void)debugLog:(NSString *)message;
 - (void)processQueuedContent;
-- (NSString *)webviewSource;
 - (void) setIsGroupChat:(BOOL) flag;
-
-- (void)setupMarkedScroller;
-- (JVMarkedScroller *)markedScroller;
-- (NSNumber *)currentOffsetHeight;
-- (void)markCurrentLocation;
 
 - (void)contentObjectAdded:(NSNotification *)notification;
 - (void)chatDidFinishAddingUntrackedContent:(NSNotification *)notification;
 - (void)customEmoticonUpdated:(NSNotification *)inNotification;
 - (void)listObjectAttributesChanged:(NSNotification *)notification;
-- (BOOL)zoomImage:(DOMHTMLImageElement *)img;
 @end
 
 static NSArray *draggedTypes = nil;
@@ -110,8 +102,6 @@ static NSArray *draggedTypes = nil;
     //init
     if ((self = [super init])) {
 		[self _initWebView];
-		
-		delegateProxy = [AIWebKitDelegate sharedWebKitDelegate];
 		
 		chat = [inChat retain];
 		plugin = [inPlugin retain];
@@ -171,16 +161,8 @@ static NSArray *draggedTypes = nil;
 
 - (void)messageViewIsClosing
 {
-	[webView stopLoading:nil];
-	
-	//Stop observing the webview, since it may attempt callbacks shortly after we dealloc
-	[delegateProxy removeDelegate:self];
-	
-	/* The windowScriptObject retained self when we set it as the client in -[AIWebKitMessageViewController _initWebView]...
-	 * Unfortunately, (as of 10.4.9) it won't actually release self until the webView deallocates.  We'll do removeWebScriptKey:
-	 * now in case that works properly later, and do the release of webView here rather than in dealloc to work around the bug.
-	 */
-	[[webView windowScriptObject] removeWebScriptKey:@"client"];
+	[webView stopLoading];
+	webView.messageDelegate = nil;
 
 	//Release the web view
 	[webView release]; webView = nil;
@@ -214,9 +196,10 @@ static NSArray *draggedTypes = nil;
 
 	//Release the chat
 	[chat release]; chat = nil;
-	
-	//Release the marked scroller
-	[self.markedScroller release];
+
+	[pendingScript release]; pendingScript = nil;
+	webView.messageDelegate = nil;
+	[webView release]; webView = nil;
 
 	[super dealloc];
 }
@@ -236,11 +219,11 @@ static NSArray *draggedTypes = nil;
 }
 
 - (void)adiumPrint:(id)sender
-{	
-	WebPreferences* prefs = [webView preferences];
-	[prefs setShouldPrintBackgrounds:YES];
-
-	[[[[webView mainFrame] frameView] documentView] print:sender];
+{
+	NSPrintOperation *operation = [webView printOperationWithPrintInfo:[NSPrintInfo sharedPrintInfo]];
+	// WebKit lays the pages out for the view's frame; a print view with no frame prints blank pages.
+	operation.view.frame = webView.bounds;
+	[operation runOperationModalForWindow:[webView window] delegate:nil didRunSelector:NULL contextInfo:NULL];
 }
 
 //WebView --------------------------------------------------------------------------------------------------
@@ -250,7 +233,8 @@ static NSArray *draggedTypes = nil;
 
 - (NSView *)messageScrollView
 {
-	return [[webView mainFrame] frameView];
+	// The web view scrolls itself; keys pressed in the entry field come here to move through the transcript.
+	return webView;
 }
 
 /*!
@@ -312,12 +296,9 @@ static NSArray *draggedTypes = nil;
 - (void)_initWebView
 {
 	//Create our webview
-	webView = [[ESWebView alloc] initWithFrame:NSMakeRect(0,0,100,100) //Arbitrary frame
-									 frameName:nil
-									 groupName:nil];
+	webView = [[FDMessageWebView alloc] initWithFrame:NSMakeRect(0,0,100,100)]; //Arbitrary frame
 	[webView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
-	[delegateProxy addDelegate:self forView:webView];
-	[webView setMaintainsBackForwardList:NO];
+	webView.messageDelegate = self;
 
 	if (!draggedTypes) {
 		draggedTypes = [[NSArray alloc] initWithObjects:
@@ -357,9 +338,6 @@ static NSArray *draggedTypes = nil;
 		messageStyle = [[plugin currentMessageStyleForChat:chat] retain];
 		activeStyle = [[[messageStyle bundle] bundleIdentifier] retain];
 		preferenceGroup = [[plugin preferenceGroupForChat:chat] retain];
-		
-		[webView setPreferencesIdentifier:[NSString stringWithFormat:@"%@-%@",
-										   activeStyle, preferenceGroup]];
 		
 		//Get the prefered variant (or the default if a prefered is not available)
 		NSString *activeVariant;
@@ -434,7 +412,7 @@ static NSArray *draggedTypes = nil;
 																					  group:preferenceGroup] intValue]];
 		
 		BOOL isBackgroundTransparent = [[self messageStyle] isBackgroundTransparent];
-		[webView setTransparent:isBackgroundTransparent];
+		webView.transparent = isBackgroundTransparent;
 		NSWindow *win = [webView window];
 		if(win)
 			[win setOpaque:!isBackgroundTransparent];
@@ -446,12 +424,11 @@ static NSArray *draggedTypes = nil;
 		
 		NSNumber	*fontSize = [adium.preferenceController preferenceForKey:[plugin styleSpecificKey:@"FontSize" forStyle:activeStyle]
 																	group:preferenceGroup];
-		[[webView preferences] setDefaultFontSize:[(fontSize ? fontSize : [messageStyle defaultFontSize]) intValue]];
+		[webView setDefaultFontSize:[(fontSize ? fontSize : [messageStyle defaultFontSize]) intValue]];
 		
 		NSNumber	*minSize = [adium.preferenceController preferenceForKey:KEY_WEBKIT_MIN_FONT_SIZE
 																   group:preferenceGroup];
-		[[webView preferences] setMinimumFontSize:(minSize ? [minSize intValue] : 1)];
-		[[webView preferences] setMinimumLogicalFontSize:(minSize ? [minSize intValue] : 1)];
+		webView.configuration.preferences.minimumFontSize = (minSize ? [minSize intValue] : 1);
 		
 		//Update our icons before doing any loading
 		[self sourceOrDestinationChanged:nil];
@@ -470,7 +447,7 @@ static NSArray *draggedTypes = nil;
 {
 	//We can only change the variant if the web view is ready.  If it's not ready we wait a bit and try again.
 	if (webViewIsReady) {
-		[webView stringByEvaluatingJavaScriptFromString:[messageStyle scriptForChangingVariant]];			
+		[self queueScript:[messageStyle scriptForChangingVariant]];
 	} else {
 		[self performSelector:@selector(_updateVariantWithoutPrimingView) withObject:nil afterDelay:NEW_CONTENT_RETRY_DELAY];
 	}
@@ -484,7 +461,6 @@ static NSArray *draggedTypes = nil;
 - (void)clearView
 {
 	[self _primeWebViewAndReprocessContent:NO];
-	[self.markedScroller removeAllMarks];
 	[previousContent release];
 	previousContent = nil;
 	nextMessageFocus = NO;
@@ -501,15 +477,14 @@ static NSArray *draggedTypes = nil;
 - (void)_primeWebViewAndReprocessContent:(BOOL)reprocessContent
 {
 	webViewIsReady = NO;
+	documentIsReady = NO;
 
-	//Hack: this will re-set us for all the delegates, but that shouldn't matter
-	[delegateProxy addDelegate:self forView:webView];
-	
-	// We need to pass a local URL to allow LocalStorage from the WebView.
-	// The hostname-part determines the namespace, which we seperate per style.
-	// The path-part may not end in a /, as directories don't get local permissions.
-	NSURL *baseURL = [NSURL URLWithString:[NSString stringWithFormat:@"adium://%@/adium", [messageStyle.bundle bundleIdentifier]]];
-	[[webView mainFrame] loadHTMLString:[messageStyle baseTemplateForChat:chat] baseURL:baseURL];
+	//Scripts written for the page being replaced have nothing to run against, and its marks are gone with it
+	[pendingScript setString:@""];
+	[webView removeAllMarks];
+
+	//The page comes through the message view's own scheme, which serves it with a policy that blocks network loads
+	[webView loadRequest:[NSURLRequest requestWithURL:[[FDMessageViewResources sharedResources] URLForPageWithHTML:[messageStyle baseTemplateForChat:chat]]]];
 
 	if(chat.isGroupChat && chat.supportsTopic) {
 		// Force a topic update, so we set our topic appropriately.
@@ -549,22 +524,37 @@ static NSArray *draggedTypes = nil;
  */
 - (void) setIsGroupChat:(BOOL) flag
 {
-	DOMHTMLElement *chatElement = (DOMHTMLElement *)[[webView mainFrameDocument] getElementById:@"Chat"];
-	NSMutableString *chatClassName = [[[chatElement className] mutableCopy] autorelease];
-	if (flag == NO)
-		[chatClassName replaceOccurrencesOfString:@" groupchat"
-									   withString:@""
-										  options:NSLiteralSearch
-											range:NSMakeRange(0, [chatClassName length])];
-	else
-		[chatClassName appendString:@" groupchat"];
-	[chatElement setClassName:chatClassName];
+	[self queueScript:[NSString stringWithFormat:@"var c = document.getElementById('Chat'); if (c) c.classList.toggle('groupchat', %@);",
+					   flag ? @"true" : @"false"]];
 }
 
-// Set document is ready (DOM ready)
-- (void)_setDocumentReady
+/*!
+ * @brief Run a script in the page after the ones queued before it
+ *
+ * Scripts wait until the page is ready, and all scripts queued in one pass of the run loop go to the page together.
+ */
+- (void)queueScript:(NSString *)script
 {
-	documentIsReady = YES;
+	if (![script length]) return;
+	if (!pendingScript) pendingScript = [[NSMutableString alloc] init];
+	//One failing script must not stop the ones after it, and its variables stay its own
+	[pendingScript appendFormat:@"try { (function () {\n%@\n})(); } catch (e) {}\n", script];
+
+	if (!scriptFlushScheduled) {
+		scriptFlushScheduled = YES;
+		dispatch_async(dispatch_get_main_queue(), ^{
+			scriptFlushScheduled = NO;
+			[self flushScripts];
+		});
+	}
+}
+
+- (void)flushScripts
+{
+	if (!webViewIsReady || !documentIsReady || ![pendingScript length]) return;
+	NSString *script = [[pendingScript copy] autorelease];
+	[pendingScript setString:@""];
+	[webView runScript:script];
 }
 
 //Content --------------------------------------------------------------------------------------------------------------
@@ -640,8 +630,15 @@ static NSArray *draggedTypes = nil;
 			NSString	*scrollToBottomScript = [messageStyle scriptForScrollingAfterAddingMultipleContentObjects];
 			
 			if (scrollToBottomScript) {
-				[webView stringByEvaluatingJavaScriptFromString:scrollToBottomScript];
+				[self queueScript:scrollToBottomScript];
 			}
+		}
+
+		if (objectsAdded) {
+			//Tell the marks how long the page now is
+			[self queueScript:@"window.__fadimReport && __fadimReport();"];
+			[self flushScripts];
+			NSAccessibilityPostNotification(webView, NSAccessibilityValueChangedNotification);
 		}
 		
 		//If there is still content to process (the webview wasn't ready), we'll try again after a brief delay
@@ -711,24 +708,22 @@ static NSArray *draggedTypes = nil;
 	if (!similar) consecutiveContentCount = 0;
 
 	if ([content.type isEqualToString:CONTENT_TOPIC_TYPE]) {
-		DOMHTMLElement *topicElement = (DOMHTMLElement *)[[webView mainFrameDocument] getElementById:@"topic"];
-		
 		if (((AIContentTopic *)content).actuallyBlank) {
 			content.message = [NSAttributedString stringWithString:@""];
 		}
 		
-		[topicElement setTitle:content.message.string];
-		
-		[topicElement setInnerHTML:[messageStyle completedTemplateForContent:content similar:similar]];
+		[self queueScript:[NSString stringWithFormat:@"var t = document.getElementById('topic'); if (t) { t.title = %@; t.innerHTML = %@; }",
+						   FDJavaScriptString(content.message.string),
+						   FDJavaScriptString([messageStyle completedTemplateForContent:content similar:similar])]];
 	} else {
 		// Mark the current location (the start of this element) if it's a mention.
 		if (content.trackContent && [content.displayClasses containsObject:@"mention"]) {
-			[self markCurrentLocation];
+			[self queueScript:[webView scriptForMarkWithIdentifier:nil color:nil]];
 		}
 		
 		if (content.postProcessContent && adium.interfaceController.activeChat != content.chat) {
 			if (nextMessageFocus) {
-				[self.markedScroller addMarkAt:[self.currentOffsetHeight integerValue] withIdentifier:@"focus" withColor:[NSColor redColor]];
+				[self queueScript:[webView scriptForMarkWithIdentifier:@"focus" color:[NSColor redColor]]];
 				
 				// Add a class for "first content to lose focus" if this is a group chat
 				if (content.chat.isGroupChat)
@@ -744,19 +739,7 @@ static NSArray *draggedTypes = nil;
 				[content addDisplayClass:@"lastFocus"];
 				
 				// if there's something else already lastFocus, then unset it
-				DOMNodeList *nodeList = [webView.mainFrameDocument querySelectorAll:@".lastFocus"];
-				DOMHTMLElement *node = nil; NSMutableArray *classes = nil;
-				for (unsigned i = 0; i < nodeList.length; i++)
-				{
-					node = (DOMHTMLElement *)[nodeList item:i];
-					classes = [[node.className componentsSeparatedByString:@" "] mutableCopy];
-					
-					[classes removeObject:@"lastFocus"];
-					
-					node.className = [classes componentsJoinedByString:@" "];
-					
-					[classes release];
-				}
+				[self queueScript:@"document.querySelectorAll('.lastFocus').forEach(function (n) { n.classList.remove('lastFocus'); });"];
 			}
 		}
 		
@@ -786,12 +769,10 @@ static NSArray *draggedTypes = nil;
  */
 - (void)_appendContent:(AIContentObject *)content similar:(BOOL)contentIsSimilar willAddMoreContentObjects:(BOOL)willAddMoreContentObjects replaceLastContent:(BOOL)replaceLastContent
 {
-	[webView stringByEvaluatingJavaScriptFromString:[messageStyle scriptForAppendingContent:content
-																					similar:contentIsSimilar
-																  willAddMoreContentObjects:willAddMoreContentObjects
-																		 replaceLastContent:replaceLastContent]];
-
-	NSAccessibilityPostNotification(webView, NSAccessibilityValueChangedNotification);
+	[self queueScript:[messageStyle scriptForAppendingContent:content
+													   similar:contentIsSimilar
+									 willAddMoreContentObjects:willAddMoreContentObjects
+											replaceLastContent:replaceLastContent]];
 }
 
 #pragma mark Topics
@@ -821,8 +802,8 @@ static NSArray *draggedTypes = nil;
 
 - (void)webViewIsReady{
 	webViewIsReady = YES;
-	[self setupMarkedScroller];
 	[self setIsGroupChat:chat.isGroupChat];
+	[self flushScripts];
 	[self processQueuedContent];
 	
 	// force the window to redisplay, otherwise the shadow will not draw properly with transparent message views 
@@ -831,10 +812,21 @@ static NSArray *draggedTypes = nil;
 	[win display];
 }
 
+/*!
+ * @brief The file behind an image in the view, if it is an image Fadim may show
+ */
+- (NSURL *)fileURLForImageURL:(NSURL *)imageURL
+{
+	NSString *path = FDPathForMessageViewURL(imageURL);
+	if (!path || ![[FDMessageViewResources sharedResources] canServePath:path]) return nil;
+	if (![[UTType typeWithFilenameExtension:[path pathExtension]] conformsToType:UTTypeImage]) return nil;
+	return [NSURL fileURLWithPath:path];
+}
+
 - (void)openImage:(id)sender
 {
 	NSURL	*imageURL = [sender representedObject];
-	[[NSWorkspace sharedWorkspace] openFile:[imageURL path]];
+	[[NSWorkspace sharedWorkspace] openURL:imageURL];
 }
 
 - (void)saveImageAs:(id)sender
@@ -854,43 +846,17 @@ static NSArray *draggedTypes = nil;
 }
 
 /*!
- * @brief Append our own menu items to the webview's contextual menus
+ * @brief Our own items for the webview's contextual menus, which follow WebKit's
  */
-- (NSArray *)webView:(WebView *)sender contextMenuItemsForElement:(NSDictionary *)element defaultMenuItems:(NSArray *)defaultMenuItems
+- (NSArray *)messageWebView:(FDMessageWebView *)sender menuItemsForImageURL:(NSURL *)contextImageURL
 {
-	NSMutableArray *webViewMenuItems = [[defaultMenuItems mutableCopy] autorelease];
+	NSMutableArray	*webViewMenuItems = [NSMutableArray array];
 	AIListContact	*chatListObject = chat.listObject.parentContact;
 	NSMenuItem		*menuItem;
-
-	//Remove default items we don't want
-	if (webViewMenuItems) {
-
-		for (menuItem in defaultMenuItems) {
-			NSInteger tag = [menuItem tag];
-			if ((tag == WebMenuItemTagOpenLinkInNewWindow) ||
-				(tag == WebMenuItemTagDownloadLinkToDisk) ||
-				(tag == WebMenuItemTagOpenImageInNewWindow) ||
-				(tag == WebMenuItemTagDownloadImageToDisk) ||
-				(tag == WebMenuItemTagOpenFrameInNewWindow) ||
-				(tag == WebMenuItemTagStop) ||
-				(tag == WebMenuItemTagReload)) {
-				[webViewMenuItems removeObjectIdenticalTo:menuItem];
-			} else {
-				//This isn't as nice; there's no tag available. Use the localization from WebKit/WebCore, where it seems to be for some other people (#16101), to look at the title.
-				if ([[menuItem title] isEqualToString:NSLocalizedStringFromTableInBundle(@"Open Link", nil, [NSBundle bundleForClass:[WebView class]], nil)] ||
-					[[menuItem title] isEqualToString:NSLocalizedStringFromTableInBundle(@"Open Link", nil, [NSBundle bundleWithIdentifier:@"com.apple.WebCore"], nil)])
-					[webViewMenuItems removeObjectIdenticalTo:menuItem];
-			}
-		}
-	}
 	
-	NSURL	*imageURL;
-	if ((imageURL = [element objectForKey:WebElementImageURLKey])) {
-		//This is an image		
-		if (!webViewMenuItems) {
-			webViewMenuItems = [NSMutableArray array];
-		}
-		
+	NSURL	*imageURL = (contextImageURL ? [self fileURLForImageURL:contextImageURL] : nil);
+	if (imageURL) {
+		//This is an image
 		menuItem = [[NSMenuItem alloc] initWithTitle:AILocalizedString(@"Open Image", nil)
 											  target:self
 											  action:@selector(openImage:)
@@ -904,31 +870,8 @@ static NSArray *draggedTypes = nil;
 									   keyEquivalent:@""
 								   representedObject:imageURL];
 		[webViewMenuItems addObject:menuItem];
-		[menuItem release];		
-		
-		/*
-		NSString *imgClass = [img className];
-		//being very careful to only get user icons... a better way would be to put a class "usericon" on the img, but I haven't worked out how to do that, so we test for the name of the person in the src, and that it's not an emoticon or direct connect image.
-		if([[img getAttribute:@"src"] rangeOfString:internalObjectID].location != NSNotFound &&
-		   [imgClass rangeOfString:@"emoticon"].location == NSNotFound &&
-		   [imgClass rangeOfString:@"fullSizeImage"].location == NSNotFound &&
-		   [imgClass rangeOfString:@"scaledToFitImage"].location == NSNotFound)
-		 */
-			
-	}
-
-	if (webViewMenuItems) {		
-		//Add a separator item if items already exist in webViewMenuItems
-		if ([webViewMenuItems count]) {
-			// If the first item is a separator item, remove it.
-			if ([[webViewMenuItems objectAtIndex:0] isSeparatorItem]) {
-				[webViewMenuItems removeObjectAtIndex:0];
-			}
-			
-			[webViewMenuItems addObject:[NSMenuItem separatorItem]];
-		}
-	} else {
-		webViewMenuItems = [NSMutableArray array];
+		[menuItem release];
+		[webViewMenuItems addObject:[NSMenuItem separatorItem]];
 	}
 
 	NSMenu *originalMenu = nil;
@@ -962,8 +905,9 @@ static NSArray *draggedTypes = nil;
 																 forChat:chat];
 	}
 	
-	[webViewMenuItems addObjectsFromArray:originalMenu.itemArray];
+	NSArray *originalItems = [[originalMenu.itemArray copy] autorelease];
 	[originalMenu removeAllItems];
+	[webViewMenuItems addObjectsFromArray:originalItems];
 
 	if (webViewMenuItems.count > 0 && ![[webViewMenuItems objectAtIndex:webViewMenuItems.count-1] isSeparatorItem])
 		[webViewMenuItems addObject:[NSMenuItem separatorItem]];
@@ -979,15 +923,27 @@ static NSArray *draggedTypes = nil;
 	return webViewMenuItems;
 }
 
-/*!
- * @brief Add ourself to the window script object bridge when it's safe to do so. Also injects custom javascript.
- */
-- (void)webView:(WebView *)sender didClearWindowObject:(WebScriptObject *)windowObject forFrame:(WebFrame *)frame
+#pragma mark Message view
+
+- (void)messageWebViewDocumentIsReady:(FDMessageWebView *)sender
 {
-    [[webView windowScriptObject] setValue:self forKey:@"client"];
-	
-	// Add an event listener for DOM ready and notify back our controller
-	[[webView windowScriptObject] evaluateWebScript:@"document.addEventListener(\"DOMContentLoaded\", function() {window.client.$_setDocumentReady()}, false);"];
+	documentIsReady = YES;
+	[self flushScripts];
+}
+
+- (void)messageWebViewDidFinishLoading:(FDMessageWebView *)sender
+{
+	if (!webViewIsReady) [self webViewIsReady];
+}
+
+/*!
+ * @brief The page's process ended; draw the page again
+ *
+ * Messages already shown are kept only while the preferences preview reflects changes, so a chat window starts over.
+ */
+- (void)messageWebViewContentProcessDidTerminate:(FDMessageWebView *)sender
+{
+	[self _primeWebViewAndReprocessContent:YES];
 }
 
 //Dragging delegate ----------------------------------------------------------------------------------------------------
@@ -1345,91 +1301,37 @@ static NSArray *draggedTypes = nil;
 		
 		if (!webKitUserIconPath) webKitUserIconPath = @"";
 
-		/* We previously updated existing images with the below code.  There's a bug somewhere, and it results
-		 * in images being replaced with unknown-image question marks sometimes... though new images work fine.
-		 */
-#if 0
-		if ([webView mainFrameDocument]) {
-			//Update existing images if the webView has loaded and has a main frame
-			if (oldWebKitUserIconPath &&
-				![oldWebKitUserIconPath isEqualToString:webKitUserIconPath]) {
-				
-				DOMNodeList  *images = [[webView mainFrameDocument] getElementsByTagName:@"img"];
-				NSUInteger imagesCount = [images length];
-
-				webKitUserIconPath = [[webKitUserIconPath copy] autorelease];
-
-				for (unsigned i = 0; i < imagesCount; i++) {
-					DOMHTMLImageElement *img = (DOMHTMLImageElement *)[images item:i];
-					NSString *currentSrc = [img getAttribute:@"src"];
-					if (currentSrc && ([currentSrc rangeOfString:oldWebKitUserIconPath].location != NSNotFound)) {
-						[img setSrc:webKitUserIconPath];
-					}
-				}
-			}
-			
-			[objectIconPathDict setObject:webKitUserIconPath
-								   forKey:iconSourceObject.internalObjectID];
-		} else {
-			/* Otherwise, try to again in a moment. We've already done the heavy lifting
-			 * such as writing out the icon, so it's cheap to recurse.
-			 */			
-			[self performSelector:@selector(updateUserIconForObject:)
-					   withObject:inObject
-					   afterDelay:1];
-		}
-#else
-	[objectIconPathDict setObject:webKitUserIconPath
-						   forKey:iconSourceObject.internalObjectID];
-#endif
+		[objectIconPathDict setObject:webKitUserIconPath
+							   forKey:iconSourceObject.internalObjectID];
     }
 }
 
 - (void)updateServiceIcon
 {
-	DOMDocument *doc = [webView mainFrameDocument];
-	DOMNodeList  *serviceIconImages = [doc getElementsByClassName:@"serviceIcon"];
-	NSUInteger imagesCount = [serviceIconImages length];
-	
 	NSString *serviceIconPath = [AIServiceIcons pathForServiceIconForServiceID:chat.account.service.serviceID 
 																type:AIServiceIconLarge];
+	if (!serviceIconPath) return;
 	
-	for (unsigned i = 0; i < imagesCount; i++) {
-		DOMHTMLImageElement *img = (DOMHTMLImageElement *)[serviceIconImages item:i];
-		[img setSrc:serviceIconPath];
-	}	
+	[self queueScript:[NSString stringWithFormat:@"document.querySelectorAll('.serviceIcon').forEach(function (i) { i.src = %@; });",
+					   FDJavaScriptString(FDMessageViewURLStringForPath(serviceIconPath))]];
 }
 
 - (void)customEmoticonUpdated:(NSNotification *)inNotification
 {
-	DOMNodeList  *images = [[webView mainFrameDocument] getElementsByTagName:@"img"];
-	NSUInteger imagesCount = [images length];
+	AIEmoticon	*emoticon = [[inNotification userInfo] objectForKey:@"AIEmoticon"];
+	NSString	*textEquivalent = [[emoticon textEquivalents] objectAtIndex:0];
+	NSString	*path = [emoticon path];
+	NSSize		emoticonSize = [[emoticon image] size];
+	if (!textEquivalent || !path) return;
 
-	if (imagesCount > 0) {
-		AIEmoticon	*emoticon = [[inNotification userInfo] objectForKey:@"AIEmoticon"];
-		NSString	*textEquivalent = [[emoticon textEquivalents] objectAtIndex:0];
-		NSString	*path = [emoticon path];
-		NSSize		emoticonSize = [[emoticon image] size];
-		BOOL		updatedImage = NO;
-		path = [[NSURL fileURLWithPath:path] absoluteString];
-		for (unsigned i = 0; i < imagesCount; i++) {
-			DOMHTMLImageElement *img = (DOMHTMLImageElement *)[images item:i];
-			
-			if ([[img className] isEqualToString:@"emoticon"] &&
-				[[img getAttribute:@"alt"] isEqualToString:textEquivalent]) {
-				[img setSrc:path];
-				[img setWidth:(int)emoticonSize.width];
-				[img setHeight:(int)emoticonSize.height];
-				updatedImage = YES;
-			}
-		}
-		NSNumber *shouldScroll = [[webView windowScriptObject] callWebScriptMethod:@"nearBottom"
-																	 withArguments:nil];
-		if (!shouldScroll) shouldScroll = [NSNumber numberWithBool:NO];
-
-		if (updatedImage) [[webView windowScriptObject] callWebScriptMethod:@"alignChat" 
-															  withArguments:[NSArray arrayWithObject:shouldScroll]];
-	}
+	[self queueScript:[NSString stringWithFormat:
+		@"var updated = false;"
+		@"document.querySelectorAll('img').forEach(function (img) {"
+		@"  if (img.className === 'emoticon' && img.getAttribute('alt') === %@) { img.src = %@; img.width = %d; img.height = %d; updated = true; }"
+		@"});"
+		@"if (updated && window.alignChat) alignChat(window.nearBottom ? !!nearBottom() : false);",
+		FDJavaScriptString(textEquivalent), FDJavaScriptString(FDMessageViewURLStringForPath(path)),
+		(int)emoticonSize.width, (int)emoticonSize.height]];
 }
 
 /*!
@@ -1451,244 +1353,71 @@ static NSArray *draggedTypes = nil;
 }
 
 #pragma mark Topic editing
-- (void)editingDidComplete:(DOMRange *)range
+- (void)messageWebView:(FDMessageWebView *)sender didEditTopic:(NSString *)html
 {
-	DOMNode *node = range.startContainer;
-	DOMHTMLElement *topicEdit = (DOMHTMLElement *)[[webView mainFrameDocument] getElementById:@"topicEdit"];
+	NSString *topicChange = [[AIHTMLDecoder decodeHTML:html] string];
 	
-	NSString *topicChange = nil;
-		
-	if (node == topicEdit || node.parentNode == topicEdit) {
-		topicChange = [[AIHTMLDecoder decodeHTML:[topicEdit innerHTML]] string];		
-		
-		NSTextView *textView = [self textView];
-		if (textView) {
-			[[webView window] makeFirstResponder:textView]; //Make it first responder
-		}
-		
-		// Update the topic div in case the user doesn't have permission to change it.
-		[self updateTopic];
-		
-		// Tell the chat to set the topic.
+	NSTextView *textView = [self textView];
+	if (textView) {
+		[[webView window] makeFirstResponder:textView]; //Make it first responder
+	}
+	
+	// Update the topic div in case the user doesn't have permission to change it.
+	[self updateTopic];
+	
+	// Tell the chat to set the topic, unless it is the topic already: every change is announced to the channel.
+	NSString *currentTopic = [chat valueForProperty:KEY_TOPIC] ?: @"";
+	if (![topicChange isEqualToString:currentTopic])
 		[chat setTopic:topicChange];
-	}
 }
 
-#pragma mark Marked Scroller
-- (JVMarkedScroller *)markedScroller
-{
-	WebFrame *contentFrame = [webView.mainFrame findFrameNamed:@"_current"];
-	NSScrollView *scrollView = contentFrame.frameView.documentView.enclosingScrollView;
-	
-	JVMarkedScroller *scroller = (JVMarkedScroller *)scrollView.verticalScroller;
-	return ([scroller isKindOfClass:[JVMarkedScroller class]]) ? scroller : nil;
-}
-
-- (void)setupMarkedScroller
-{
-	WebFrame *contentFrame = [[webView mainFrame] findFrameNamed:@"_current"];
-	NSScrollView *scrollView = [[[contentFrame frameView] documentView] enclosingScrollView];
-	
-	[scrollView setHasHorizontalScroller:NO];
-
-	JVMarkedScroller *scroller = (JVMarkedScroller *)[scrollView verticalScroller];
-	if( scroller && ! [scroller isMemberOfClass:[JVMarkedScroller class]] ) {
-		NSRect scrollerFrame = [[scrollView verticalScroller] frame];
-		NSScroller *oldScroller = scroller;
-		scroller = [[[JVMarkedScroller alloc] initWithFrame:scrollerFrame] autorelease];
-		[scroller setFloatValue:oldScroller.floatValue];
-		[scroller setKnobProportion:oldScroller.knobProportion];
-		[scrollView setVerticalScroller:scroller];
-	}
-}
-
-- (NSNumber *)currentOffsetHeight
-{
-	// We use the body's height to determine our mark location.
-	return [(DOMElement *)[(DOMHTMLDocument *)webView.mainFrameDocument body] valueForKey:@"scrollHeight"];
-}
-
-- (void)markCurrentLocation
-{
-	[self.markedScroller addMarkAt:[self.currentOffsetHeight integerValue]];
-}
-
-#define PREF_KEY_FOCUS_LINE	@"Draw Focus Lines"
-
+#pragma mark Marks
 - (void)markForFocusChange
 {
-	// We use the current Chat element's height to determine our mark location.
-	[self.markedScroller removeMarkWithIdentifier:@"focus"];
+	[webView removeMarkWithIdentifier:@"focus"];
 	
 	// The next message being inserted needs to add a mark.
 	nextMessageFocus = YES;
 	nextMessageRegainedFocus = NO;
 	
-	DOMNodeList *nodeList = [webView.mainFrameDocument querySelectorAll:@".focus"];
-	DOMHTMLElement *node = nil; NSMutableArray *classes = nil;
-	for (unsigned i = 0; i < nodeList.length; i++)
-	{
-		node = (DOMHTMLElement *)[nodeList item:i];
-		classes = [[node.className componentsSeparatedByString:@" "] mutableCopy];
-		
-		[classes removeObject:@"focus"];
-		[classes removeObject:@"firstFocus"];
-		[classes removeObject:@"lastFocus"];
-		
-		node.className = [classes componentsJoinedByString:@" "];
-		
-		[classes release];
-	}
-	
-	// Also remove .regainedFocus. By definition this should _not_ have class .focus too, so make a new list
-	DOMNodeList *nodeListRegained = [webView.mainFrameDocument querySelectorAll:@".regainedFocus"];
-	
-	for (unsigned i = 0; i < nodeListRegained.length; i++)
-	{
-		node = (DOMHTMLElement *)[nodeListRegained item:i];
-		classes = [[node.className componentsSeparatedByString:@" "] mutableCopy];
-		
-		[classes removeObject:@"regainedFocus"];
-		
-		node.className = [classes componentsJoinedByString:@" "];
-		
-		[classes release];
-	}
-	
+	// Also remove .regainedFocus. By definition this should _not_ have class .focus too.
+	[self queueScript:@"document.querySelectorAll('.focus').forEach(function (n) { n.classList.remove('focus', 'firstFocus', 'lastFocus'); });"
+					  @"document.querySelectorAll('.regainedFocus').forEach(function (n) { n.classList.remove('regainedFocus'); });"];
 }
 
 - (void)addMark
 {
-	[self.markedScroller addMarkAt:[self.currentOffsetHeight integerValue] withColor:[NSColor greenColor]];
+	[self queueScript:[webView scriptForMarkWithIdentifier:nil color:[NSColor greenColor]]];
 }
 
 - (void)jumpToPreviousMark
 {
-	[self.markedScroller jumpToPreviousMark:nil];
+	[webView jumpToPreviousMark];
 }
 
 - (BOOL)previousMarkExists
 {
-	return [self.markedScroller previousMarkExists];
+	return [webView previousMarkExists];
 }
 
 - (void)jumpToNextMark
 {
-	[self.markedScroller jumpToNextMark:nil];	
+	[webView jumpToNextMark];
 }
 
 - (BOOL)nextMarkExists
 {
-	return [self.markedScroller nextMarkExists];	
+	return [webView nextMarkExists];
 }
 
 - (void)jumpToFocusMark
 {
-	[self.markedScroller jumpToFocusMark:nil];
+	[webView jumpToFocusMark];
 }
 
 - (BOOL)focusMarkExists
 {
-	return [self.markedScroller focusMarkExists];
-}
-
-#pragma mark JS Bridging
-/*See http://developer.apple.com/documentation/AppleApplications/Conceptual/SafariJSProgTopics/Tasks/ObjCFromJavaScript.html#//apple_ref/doc/uid/30001215 for more information.
-*/
-
-+ (BOOL)isSelectorExcludedFromWebScript:(SEL)aSelector
-{
-	if (
-		sel_isEqual(aSelector, @selector(debugLog:)) ||
-		sel_isEqual(aSelector, @selector(zoomImage:)) ||
-		sel_isEqual(aSelector, @selector(_setDocumentReady))
-	)
-		return NO;
-	
-	return YES;
-}
-
-/*
- * This method returns the name to be used in the scripting environment for the selector specified by aSelector.
- * It is your responsibility to ensure that the returned name is unique to the script invoking this method.
- * If this method returns nil or you do not implement it, the default name for the selector will be constructed as follows:
- *
- * Any colon (:) in the Objective-C selector is replaced by an underscore (_).
- * Any underscore in the Objective-C selector is prefixed with a dollar sign ($).
- * Any dollar sign in the Objective-C selector is prefixed with another dollar sign.
- */
-+ (NSString *)webScriptNameForSelector:(SEL)aSelector
-{
-	if (sel_isEqual(aSelector, @selector(debugLog:))) return @"debugLog";
-	if (sel_isEqual(aSelector, @selector(zoomImage:))) return @"zoomImage";
-	return @"";
-}
-
-- (BOOL)zoomImage:(DOMHTMLImageElement *)img
-{
-	NSMutableString *className = [[[img className] mutableCopy] autorelease];
-	if ([className rangeOfString:@"fullSizeImage"].location != NSNotFound)
-		[className replaceOccurrencesOfString:@"fullSizeImage"
-								   withString:@"scaledToFitImage"
-									  options:NSLiteralSearch
-										range:NSMakeRange(0, [className length])];
-	else if ([className rangeOfString:@"scaledToFitImage"].location != NSNotFound)
-		[className replaceOccurrencesOfString:@"scaledToFitImage"
-								   withString:@"fullSizeImage"
-									  options:NSLiteralSearch
-										range:NSMakeRange(0, [className length])];
-	else 
-		return NO;
-	
-	[img setClassName:className];
-	[[webView windowScriptObject] callWebScriptMethod:@"alignChat" withArguments:[NSArray arrayWithObject:[NSNumber numberWithBool:YES]]];
-
-	return YES;
-}
-
-- (void)debugLog:(NSString *)message { NSLog(@"%@", message); }
-
-//gets the source of the html page, for debugging
-- (NSString *)webviewSource
-{
-	return [(DOMHTMLHtmlElement *)[[[webView mainFrameDocument] getElementsByTagName:@"html"] item:0] outerHTML];
-}
-
-/*!
- * @brief Set the HTML content for the "Chat" area.
- */
-- (void)setChatContentSource:(NSString *)source
-{
-	if (!webViewIsReady) {
-		// If the webview isn't ready yet, wait a very short amount of time before trying again
-		[self performSelector:@selector(setChatContentSource:)
-				   withObject:source
-				   afterDelay:0];
-	} else {
-		// Add the old "Chat" element to the window.
-		[(DOMHTMLElement *)[[webView mainFrameDocument] getElementById:@"Chat"] setOuterHTML:source];
-
-		NSString	*scrollToBottomScript;		
-		if ((scrollToBottomScript = [messageStyle scriptForScrollingAfterAddingMultipleContentObjects])) {
-			[webView stringByEvaluatingJavaScriptFromString:scrollToBottomScript];
-		}
-	}
-}
-
-/*!
- * @brief Get the HTML content for the "Chat" area.
- */
-- (NSString *)chatContentSource
-{
-	return [(DOMHTMLElement *)[[webView mainFrameDocument] getElementById:@"Chat"] outerHTML];
-}
-
-/*!
- * @brief The unique name for this style of "content source"
- */
-- (NSString *)contentSourceName
-{
-	return [[[messageStyle bundle] bundlePath] lastPathComponent];
+	return [webView focusMarkExists];
 }
 
 @end

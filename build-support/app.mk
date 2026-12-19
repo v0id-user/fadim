@@ -2,12 +2,13 @@
 
 APP_SRCS := $(wildcard Source/*.m) $(wildcard Plugins/*/*.m) $(wildcard Source/IRC/*.m)
 # Files written for Fadim use ARC; Adium's own files manage memory by hand.
-APP_ARC_SRCS := $(wildcard Source/IRC/*.m) $(wildcard Plugins/IRC/*.m)
+APP_ARC_SRCS := $(wildcard Source/IRC/*.m) $(wildcard Plugins/IRC/*.m) $(wildcard Plugins/WebKitMessageView/FD*.m)
 APP_OBJS := $(patsubst %.m,$(OBJ)/App/%.o,$(APP_SRCS))
 APP_BIN  := $(CONTENTS)/MacOS/Fadim
 APP_FRAMEWORKS := Adium AIUtilities AutoHyperlinks MMTabBarView
 APP_SYSTEM_FRAMEWORKS := Cocoa WebKit Carbon Security SystemConfiguration IOKit QuartzCore \
-	Quartz ExceptionHandling CoreAudio AVFoundation Network UserNotifications SecurityInterface
+	Quartz ExceptionHandling CoreAudio AVFoundation Network UserNotifications SecurityInterface \
+	UniformTypeIdentifiers
 
 $(OBJ)/App/%.o: %.m | headers
 	@mkdir -p $(@D)

@@ -175,6 +175,44 @@ static NSMenuItem *FDMenuItem(NSString *path)
 	return item;
 }
 
+/// Spin the run loop until a block reports it is done, for WebKit calls that answer later.
+static void FDWait(NSTimeInterval timeout, BOOL (^done)(void))
+{
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+	while (!done() && [deadline timeIntervalSinceNow] > 0)
+		[[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+}
+
+/// A web view draws in another process, so a window's cached drawing leaves it blank: draw WebKit's own
+/// snapshot of each web view over its place in the window's image.
+static void FDDrawWebViews(NSView *view, NSView *root, NSBitmapImageRep *rep)
+{
+	for (NSView *subview in view.subviews) {
+		if (![subview isKindOfClass:[WKWebView class]]) {
+			FDDrawWebViews(subview, root, rep);
+			continue;
+		}
+		if (subview.isHiddenOrHasHiddenAncestor) continue;
+		__block NSImage *image = nil;
+		__block BOOL finished = NO;
+		[(WKWebView *)subview takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *snapshot, NSError *error) {
+			image = snapshot;
+			finished = YES;
+		}];
+		FDWait(5, ^BOOL{ return finished; });
+		if (!image) continue;
+		NSRect rect = [root convertRect:subview.bounds fromView:subview];
+		if (root.isFlipped) rect.origin.y = NSHeight(root.bounds) - NSMaxY(rect);
+		[NSGraphicsContext saveGraphicsState];
+		NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+		NSRect visible = [root convertRect:subview.visibleRect fromView:subview];
+		if (root.isFlipped) visible.origin.y = NSHeight(root.bounds) - NSMaxY(visible);
+		NSRectClip(visible);
+		[image drawInRect:rect];
+		[NSGraphicsContext restoreGraphicsState];
+	}
+}
+
 static void FDSnapshot(NSString *name)
 {
 	NSUInteger index = 0;
@@ -184,6 +222,7 @@ static void FDSnapshot(NSString *name)
 		NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:bounds];
 		if (!rep) continue;
 		[view cacheDisplayInRect:bounds toBitmapImageRep:rep];
+		FDDrawWebViews(view, view, rep);
 		NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 		NSString *file = [NSString stringWithFormat:@"%@-%lu.png", name, (unsigned long)index++];
 		[png writeToFile:[gOut stringByAppendingPathComponent:file] atomically:YES];
@@ -247,10 +286,21 @@ static id FDWebView(id chat)
 	return [[[[chat chatContainer] messageViewController] messageDisplayController] messageView];
 }
 
+/// Run a script in a chat's message view and wait for its result, as text ("" for no text).
 static NSString *FDJS(id chat, NSString *script)
 {
-	id webView = FDWebView(chat);
-	return webView ? [webView stringByEvaluatingJavaScriptFromString:script] : nil;
+	WKWebView *webView = FDWebView(chat);
+	if (![webView isKindOfClass:[WKWebView class]]) return nil;
+	__block NSString *value = nil;
+	__block BOOL finished = NO;
+	[webView evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
+		if ([result isKindOfClass:[NSString class]]) value = result;
+		else if ([result isKindOfClass:[NSNumber class]]) value = [result stringValue];
+		else value = @"";
+		finished = YES;
+	}];
+	FDWait(10, ^BOOL{ return finished; });
+	return value;
 }
 
 static NSString *FDChatText(id chat)

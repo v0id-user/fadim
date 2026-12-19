@@ -19,7 +19,7 @@
 #import "AIWebkitMessageViewStyle.h"
 #import "AIWebKitPreviewMessageViewController.h"
 #import "AIPreviewChat.h"
-#import "ESWebView.h"
+#import "FDMessageWebView.h"
 #import <Adium/AIAccountControllerProtocol.h>
 #import <Adium/AIContactControllerProtocol.h>
 #import <Adium/AIContentControllerProtocol.h>
@@ -553,15 +553,11 @@
 	[view_previewLocation retain];
 	[[view_previewLocation superview] replaceSubview:view_previewLocation with:preview];
 
-	//Disable drag and drop onto the preview chat - Jeff doesn't need your porn :)
-	if ([preview respondsToSelector:@selector(setAllowsDragAndDrop:)]) {
-		[(ESWebView *)preview setAllowsDragAndDrop:NO];
-	}
+	//Disable drag and drop onto the preview chat
+	[preview setAllowsDragAndDrop:NO];
 
 	//Disable forwarding of events so the preferences responder chain works properly
-	if ([preview respondsToSelector:@selector(setShouldForwardEvents:)]) {
-		[(ESWebView *)preview setShouldForwardEvents:NO];		
-	}	
+	[preview setShouldForwardEvents:NO];
 }
 
 - (AIChat *)previewChatWithDictionary:(NSDictionary *)previewDict fromPath:(NSString *)previewPath listObjects:(NSDictionary **)outListObjects

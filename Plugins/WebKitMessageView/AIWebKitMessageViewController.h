@@ -16,18 +16,17 @@
 
 #import <Adium/AIInterfaceControllerProtocol.h>
 #import <AIUtilities/AIOSCompatibility.h>
+#import "FDMessageWebView.h"
 
-@class AIWebKitMessageViewPlugin, AIWebkitMessageViewStyle, AIContentObject, ESWebView, DOMDocument, DOMRange, AIMetaContact, AIChat, AIContentObject, AIWebKitDelegate;
+@class AIWebKitMessageViewPlugin, AIWebkitMessageViewStyle, AIContentObject, AIMetaContact, AIChat, AIContentObject;
 
 /*!
  *	@class AIWebKitMessageViewController AIWebKitMessageViewController.h
  *	@brief Main class for the webkit message view. Most of the good stuff happens here
  */
-@interface AIWebKitMessageViewController : NSObject <AIMessageDisplayController, NSDraggingDestination> {
-	AIWebKitDelegate			*delegateProxy;
-	
+@interface AIWebKitMessageViewController : NSObject <AIMessageDisplayController, NSDraggingDestination, FDMessageWebViewDelegate> {
 	id							plugin;
-	ESWebView					*webView;
+	FDMessageWebView			*webView;
 	AIChat						*chat;
 	BOOL						shouldReflectPreferenceChanges;
 	BOOL						isUpdatingWebViewForCurrentPreferences;
@@ -39,6 +38,8 @@
 	NSMutableArray				*storedContentObjects;
 	BOOL						webViewIsReady;
 	BOOL						documentIsReady;	// Is DOM ready?
+	NSMutableString				*pendingScript;		// Runs, in order, once the page is ready
+	BOOL						scriptFlushScheduled;
 	
 	//Style & Variant
 	AIWebkitMessageViewStyle	*messageStyle;
@@ -61,18 +62,15 @@
 + (AIWebKitMessageViewController *)messageDisplayControllerForChat:(AIChat *)inChat withPlugin:(AIWebKitMessageViewPlugin *)inPlugin;
 
 /*!
- *	@brief Print the webview
- *
- *	WebView does not have a print method, and [[webView mainFrame] frameView] is implemented to print only the visible portion of the view. 
- *	We have to get the scrollview and from there the documentView to have access to all of the webView.
+ *	@brief Print the whole transcript
  */
 - (void)adiumPrint:(id)sender;
 
 //Webview
 /*!
- *	@return  the ESWebView which should be inserted into the message window 
+ *	@return  the view which should be inserted into the message window 
  */
-@property (readonly, nonatomic) ESWebView *messageView;
+@property (readonly, nonatomic) FDMessageWebView *messageView;
 @property (readonly, nonatomic) NSView *messageScrollView;
 @property (readonly, nonatomic) AIWebkitMessageViewStyle *messageStyle;
 
@@ -89,16 +87,6 @@
  *	When disabled, the view will not update when a preferece changes that would require rebuilding the views content
  */
 - (void)setShouldReflectPreferenceChanges:(BOOL)inValue;
-
-/*!
- * @brief The HTML content for the "Chat" area.
- */
-@property (readwrite, copy, nonatomic) NSString *chatContentSource;
-
-/*!
- * @brief An editing operation ended, or the user pressed enter.
- */
-- (void)editingDidComplete:(DOMRange *)range;
 
 
 - (void)preferencesChangedForGroup:(NSString *)group key:(NSString *)key object:(AIListObject *)object

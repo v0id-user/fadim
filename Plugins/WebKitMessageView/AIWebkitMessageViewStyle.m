@@ -15,6 +15,9 @@
  */
 
 #import "AIWebkitMessageViewStyle.h"
+#import "FDMessageViewResources.h"
+
+static void FDUseMessageViewURLsForImages(NSMutableString *html);
 #import <AIUtilities/AIColorAdditions.h>
 #import <AIUtilities/AIStringAdditions.h>
 #import <AIUtilities/AIDateFormatterAdditions.h>
@@ -364,13 +367,13 @@
 	//be using the bundled (or a custom) 5 parameter baseHTML.
 	if ((styleVersion < 3) && usingCustomTemplateHTML) {
 		templateHTML = [NSMutableString stringWithFormat:baseHTML,						//Template
-			[[NSURL fileURLWithPath:stylePath] absoluteString],							//Base path
+			FDMessageViewURLStringForPath(stylePath),									//Base path
 			[self pathForVariant:self.activeVariant],									//Variant path
 			headerContent,
 			(footerHTML ? footerHTML : @"")];
 	} else {		
 		templateHTML = [NSMutableString stringWithFormat:baseHTML,						//Template
-			[[NSURL fileURLWithPath:stylePath] absoluteString],							//Base path
+			FDMessageViewURLStringForPath(stylePath),									//Base path
 			styleVersion < 3 ? @"" : @"@import url( \"main.css\" );",					//Import main.css for new enough styles
 			[self pathForVariant:self.activeVariant],									//Variant path
 			headerContent,
@@ -413,10 +416,29 @@
 {
 	NSMutableString *mutableTemplate = [[self templateForContent:content similar:contentIsSimilar] mutableCopy];
 	
-	if (mutableTemplate)
+	if (mutableTemplate) {
 		[self fillKeywords:mutableTemplate forContent:content similar:contentIsSimilar];
+		FDUseMessageViewURLsForImages(mutableTemplate);
+	}
 	
 	return [mutableTemplate autorelease];
+}
+
+/*!
+ * @brief Point images the HTML encoder wrote as file URLs (emoticons, pasted images) at the message view's scheme
+ *
+ * The message view loads nothing through file URLs. Text is escaped before it gets here, so every "<img" is a tag.
+ */
+static void FDUseMessageViewURLsForImages(NSMutableString *html)
+{
+	static NSRegularExpression *fileImages = nil;
+	if (!fileImages) {
+		fileImages = [[NSRegularExpression alloc] initWithPattern:@"(<img\\b[^>]*?\\bsrc=\")file:///"
+														  options:NSRegularExpressionCaseInsensitive
+															error:NULL];
+	}
+	if ([html rangeOfString:@"file:///"].location == NSNotFound) return;
+	[fileImages replaceMatchesInString:html options:0 range:NSMakeRange(0, [html length]) withTemplate:@"$1fadim-file://local/"];
 }
 
 /*!
@@ -865,7 +887,7 @@
 			}
 			
 			if (showUserIcons && userIconPath) {
-				replacementString = [NSString stringWithFormat:@"file://%@", userIconPath];
+				replacementString = FDMessageViewURLStringForPath(userIconPath);
 				
 			} else {
 				replacementString = ([content isOutgoing]

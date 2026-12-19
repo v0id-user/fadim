@@ -15,15 +15,17 @@
  */
 
 #import "AIWebKitPreviewMessageViewController.h"
-#import "ESWebView.h"
 #import "AIWebKitMessageViewPlugin.h"
 #import <Adium/AIChat.h>
 
 @implementation AIWebKitPreviewMessageViewController
 
-- (NSArray *)webView:(WebView *)sender contextMenuItemsForElement:(NSDictionary *)element defaultMenuItems:(NSArray *)defaultMenuItems
+/*!
+ * @brief The preview has no context menu
+ */
+- (NSArray *)messageWebView:(FDMessageWebView *)sender menuItemsForImageURL:(NSURL *)imageURL
 {
-	return [NSArray array];
+	return nil;
 }
 
 - (void)dealloc
