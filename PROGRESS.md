@@ -17,14 +17,31 @@ make unit-test       # 60 tests
 make irc-test        # needs ergo and soju; see tests/README.md
 ```
 
-Open items, most useful first:
+Open work, in the order it is being done. Each item is closed only with evidence
+in the tables below.
 
-1. Tests for sleep/wake and network-change reconnects, log search and ZNC playback
-2. A Fadim application icon to replace Adium's duck
-3. The Edit menu shows Start Dictation twice and Emoji & Symbols three times. AppKit
-   adds these items, not the nib or Fadim's code, and the cause is not found yet.
-4. If a message view's WebContent process exits, the view starts empty again; the
-   chat log keeps the messages, but the view does not show them back.
+1. `busy` checks that every message is shown, in order per sender, with realistic
+   paced traffic from many senders; a separate high-throughput test (`flood`)
+   measures how fast Fadim consumes lines when no server queue can drop it; `stall`
+   checks every message too.
+2. Message view recovery after its WebContent process exits: messages, order,
+   scroll position, marks, topic and style come back without the chat log.
+3. The Edit menu shows Start Dictation twice and Emoji & Symbols three times.
+4. Reconnection: server disconnects, temporary failures, backoff, rejoin, SASL after
+   reconnect, no duplicate connections or messages, several networks at once with
+   independent failures, simulated sleep/wake and network path changes.
+5. IRC features through the app: nick completion, channel list, autojoin, connect
+   commands, join/part/quit visibility, MONITOR, WHO, NickServ and ChanServ,
+   SASL EXTERNAL with a client certificate chosen in the account settings, STS.
+6. Bouncers with real servers: soju and ZNC (buffer playback, `znc.in/playback`,
+   reconnects, several clients and networks).
+7. Log search through the app: indexing, results, Arabic, several accounts,
+   retention, a missing or corrupt index, no secrets in logs or the index.
+8. A Fadim application icon in the classic Mac OS X style.
+9. An explicit, non-destructive import from an Adium profile.
+10. Measurements: scrolling frame rate, rendering latency, long runs, thousands of
+    members, repeated connections and windows.
+11. Quality pass (dead code, warnings, leaks) and documentation; the final CI run.
 
 ## Requirements
 
