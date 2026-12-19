@@ -29,8 +29,13 @@ evaluation, and viability events for the network path. When the path
 drops (Wi-Fi off, VPN change) the connection is closed after a short grace period
 so the account reconnects on whatever path exists, instead of waiting minutes for
 TCP to time out. Sleep and wake still go through Adium's connectivity plugin,
-which disconnects before sleep and reconnects after wake. Neither path has an
-automated test; both need a real network change.
+which disconnects before sleep and reconnects after wake. The `reconnect`
+scenario drives both the way the system does: it posts the sleep and wake
+notifications, reports the server's host unreachable and back, and tells the
+connection its path went away and came back, as Network.framework would. The Mac
+does not really sleep and its network does not change during the test, which runs
+on a machine whose network it must not disturb; a real sleep, Wi-Fi or VPN change
+is checked by hand only.
 
 ## Untrusted certificates stop the connection
 
@@ -107,12 +112,44 @@ next to a light member list. Dark message styles still work as Xtras.
 
 Fadim uses its own bundle identifier (`io.github.v0id-user.fadim`), Application
 Support folder, preferences, Keychain protocol code (`FdIM`), debug log folder and
-URL scheme registration. It reads nothing of Adium's and imports nothing, so
-installing it can never change an Adium setup. Moving accounts or logs over from
-Adium is not offered.
+URL scheme registration, so installing it can never change an Adium setup.
 
-The application icon and the About box duck are still Adium's. The About box
-and README say that Fadim is built on Adium and not affiliated with it.
+File > Import from Adium… is the one place Fadim reads Adium's folder, and only
+when chosen. It says what it found and copies what the user ticks: IRC accounts
+with their server, port, TLS, user name, real name, encoding, quit message, CTCP
+answers and connect commands, and IRC transcripts. It takes no passwords (Fadim
+asks for each when its account connects), no contacts, groups or other
+preferences, and no connect command that sends a password (`/msg NickServ
+IDENTIFY …`, `/quote PASS …` and the like). Imported accounts start disabled. A
+transcript or account Fadim already has is left as it is, so importing twice adds
+nothing. Adium's files are opened for reading only; the `adium-import` scenario
+checks that every file and folder under Adium's folder is unchanged afterwards.
+
+## Fadim's own icon
+
+The application and dock icon is Fadim's own drawing: a pearl speech bubble with
+an Aqua gel "#", in the glossy style of Mac OS X 10.4 to 10.6. It is drawn in code
+(`build-support/fadim-icon.m`) at every size from 16 to 1024 pixels, so the small
+sizes are drawn for their size rather than scaled down; `make icon` writes
+`Resources/Fadim.icns`, the dock icon pack `Resources/Dock Icons/Fadim.AdiumIcon`
+and the About box images. Drawing it in code keeps it reproducible with the
+Command Line Tools and keeps it under the same license as the rest of Fadim.
+Adium's other dock icon packs stay available in Appearance preferences with their
+authors' credits.
+
+Adium wrote the chosen dock icon into its own application bundle as a custom
+Finder icon. That breaks the bundle's code signature and needs a writable
+bundle, so Fadim leaves its bundle alone: Finder always shows Fadim's icon, and
+the dock icon choice changes the Dock and alerts only.
+
+From macOS 26, Finder and the Dock (while the app is not running) put an icon
+that is not a full square on a grey plate. Avoiding that takes an icon made with
+Icon Composer and compiled by `actool`, which come with Xcode only; Fadim builds
+with the Command Line Tools, so the plate stays. While Fadim runs, its Dock tile
+is drawn by Fadim and has no plate.
+
+The About box and README say that Fadim is built on Adium and not affiliated
+with it.
 
 ## Notifications through Notification Center
 
@@ -131,6 +168,33 @@ sounds, emoticons, icons) still install by opening them.
 
 Sparkle and its update feed are removed. Fadim does not check for updates;
 releases are published on the repository.
+
+## Left out on purpose
+
+- **DCC (file transfers and direct chats).** A DCC connection goes straight
+  between two computers, so it gives the other person your IP address, needs a
+  port open to the internet for anything you receive, and carries files and text
+  with no encryption or authentication. Fadim says in the chat that someone
+  offered a DCC connection and ignores it (unit test `dccOffersAreRefused`); a link
+  to a file host does the same job without those risks. Adium's file transfer
+  window and menu items are gone with it.
+- **OTR encryption.** Adium's OTR needed libotr and libgcrypt, two more C libraries
+  to build and keep patched, and protected one-to-one chats only. TLS to the
+  server protects every chat on the way to the server; end-to-end encryption
+  is left to tools made for it.
+- **Every other service.** Fadim is an IRC client; see the first section.
+- **Code plugins, the updater, Growl and the Xtras downloader.** See above; Growl
+  is replaced by Notification Center. The Xtras downloader fetched from Adium's
+  website, which Fadim does not depend on; Xtras still install by opening them.
+- **The help book.** It described Adium's services and settings, most of which are
+  gone; README and the documents in `docs/` take its place.
+- **Address Book integration.** It read the user's Contacts to show their names
+  and pictures for chat accounts, and needs the Contacts permission. Fadim keeps
+  away from personal data it does not need.
+- **The Invisible status and contact authorization requests.** IRC has neither:
+  Invisible only set an away message reading "Invisible".
+- **An STS preload list.** Fadim learns STS policies from servers; it ships none,
+  so it makes no promise about servers it has never connected to.
 
 ## Flood limit
 

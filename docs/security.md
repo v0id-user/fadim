@@ -14,12 +14,24 @@ or test that backs it.
   scenario.
 - You can turn TLS off per account. Then everything, passwords included, travels
   in clear text. Fadim does not warn about this beyond the setting itself.
-- IRCv3 STS (a server telling clients to always use TLS) is not implemented.
+- IRCv3 STS: a server that advertises a policy over plaintext gets nothing but
+  `CAP LS` before Fadim closes and reconnects over TLS to the port it names. Over
+  TLS, the policy's duration is recorded for the host in Fadim's preferences, and
+  until it ends every account that names the host connects over TLS to that port,
+  even with TLS turned off in its settings. If TLS cannot be reached then, Fadim
+  keeps trying TLS and never falls back to plaintext. A certificate the system
+  does not trust is refused on such a connection with no offer to trust it,
+  unless its fingerprint was pinned already. A duration of 0 ends the policy.
+  The `preload` flag is ignored: Fadim ships no preload list. Tested by the `sts`
+  scenario and the `FDIRCSTSTests` unit tests.
 - SASL PLAIN is supported. With authentication set to SASL, a failed login
   disconnects instead of falling back to a server password (unit tests
   `requiredSASLNeverFallsBackToPass`, `failedSASLDisconnectsWithAuthenticationError`).
-  The engine also knows SASL EXTERNAL, but Fadim has no setting to choose a client
-  certificate, so it cannot be used yet.
+- SASL EXTERNAL logs in with a client certificate chosen from your Keychain's
+  identities in the account settings. The account keeps only the certificate's
+  SHA-256 fingerprint, which is not a secret; the private key stays in the
+  Keychain. If no identity with that fingerprint is there any more, Fadim says so
+  and does not connect. Tested by the `certfp` scenario.
 - A line from the server longer than 16 KiB closes the connection, and at most
   4 MB of received data waits to be shown: past that Fadim stops reading until
   it catches up. A server cannot make Fadim buffer without limit
@@ -37,8 +49,10 @@ or test that backs it.
   are logged as `<redacted>` (`passwordsNeverReachTheLog`).
 - When NickServ asks you to identify, Fadim can keep that password in the
   Keychain and send it for you. A password you type yourself, as in
-  `/msg NickServ IDENTIFY …`, is a message like any other: it shows in the chat
-  and is written to the chat log.
+  `/msg NickServ IDENTIFY …`, `/ns identify …` or `/msg Q AUTH …`, is sent as
+  typed but shown, logged and indexed with the password hidden. Services Fadim
+  does not know by name get no such care (`FDIRCServicesTests`, `services`
+  scenario).
 
 ## What other people send you
 
@@ -111,8 +125,12 @@ or test that backs it.
 - The debug log (`~/Library/Logs/Fadim Debug`) is kept by debug builds, and by
   release builds only when the hidden `AIEnableDebugLogging` default is set. It
   contains the IRC traffic, message text included, with passwords redacted.
-- Fadim never reads or writes Adium's folder, caches, preferences, Keychain
-  items or logs, and it does not import anything from Adium. Builds before
+- Fadim never writes Adium's folder, caches, preferences, Keychain items or logs.
+  It reads Adium's folder only when you choose File > Import from Adium…, and then
+  copies IRC account settings (no passwords, and no connect command that sends
+  one) and IRC transcripts, following no symbolic links. The `adium-import`
+  scenario checks every file and folder under Adium's folder is unchanged
+  afterwards. Builds before
   commit 772b257 did not get this fully right: they kept the search index in
   `~/Library/Caches/Adium/<user>`, moved any loose file in
   `~/Library/Caches/Adium` into that folder, and broadcast their start-up to
