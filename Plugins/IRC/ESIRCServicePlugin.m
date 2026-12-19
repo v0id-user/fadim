@@ -1,6 +1,6 @@
 /*
  * Fadim is distributed under the GNU General Public License, version 2 or later.
- * See the COPYING file included with this source distribution.
+ * See License.txt included with this source distribution.
  */
 
 #import "ESIRCServicePlugin.h"
