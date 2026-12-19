@@ -42,7 +42,8 @@
  *   expect-connection-same / keep-connection
  *                                     remember the account's current connection, then fail if it changed
  *   irc-pref <key>=<value>            set an account preference; "@int:5", "@bool:1" or a string
- *   irc-password <password>           give the account a password for this run only (no Keychain)
+ *   irc-password <password>           give the account a password for this run only; the probe keeps Fadim
+ *                                     away from every keychain, so nothing is looked up or saved there
  *   irc-connect / irc-disconnect      bring the account online or offline
  *   wait-online <s> / wait-offline <s>
  *   irc-join <#channel>               open the channel the way Join Chat does
@@ -108,6 +109,7 @@
  */
 
 #import <Cocoa/Cocoa.h>
+#import <Security/Security.h>
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
 #import <dlfcn.h>
@@ -1173,6 +1175,19 @@ static void FDUIProbeStart(void)
 	NSString *text = [NSString stringWithContentsOfFile:script encoding:NSUTF8StringEncoding error:NULL];
 	gLines = [[text componentsSeparatedByString:@"\n"] mutableCopy];
 	FDReport(@"probe loaded");
+	// A test never reaches a keychain. Every password Fadim stores or looks up goes through
+	// +[AIKeychain defaultKeychain_error:]; here it gets none, as from an empty keychain, so a lookup
+	// finds nothing and a save keeps nothing. Tests give passwords with irc-password, in memory.
+	Class keychain = objc_getClass("AIKeychain");
+	Method defaultKeychain = keychain ? class_getClassMethod(keychain, sel_registerName("defaultKeychain_error:")) : NULL;
+	if (defaultKeychain) {
+		method_setImplementation(defaultKeychain, imp_implementationWithBlock(^id(id self, NSError **outError) {
+			if (outError) *outError = [NSError errorWithDomain:NSOSStatusErrorDomain code:errSecItemNotFound userInfo:nil];
+			return nil;
+		}));
+	} else {
+		FDFail(@"cannot keep Fadim away from the keychain");
+	}
 	gNotifications = [NSMutableArray array];
 	Class plugin = objc_getClass("FDNotificationsPlugin");
 	Method deliver = plugin ? class_getInstanceMethod(plugin, sel_registerName("deliverRequest:")) : NULL;
