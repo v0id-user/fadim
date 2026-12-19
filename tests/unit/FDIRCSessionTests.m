@@ -476,6 +476,56 @@ FD_TEST(pingIsAnsweredImmediately)
 	FDExpectEqualObjects(recorder.sent.lastObject, @"PONG token123");
 }
 
+@interface FDIRCSession (FDKeepaliveTesting)
+- (void)checkKeepalive;
+@end
+
+/// Sets how long ago the session last heard from the server.
+static void SetSilence(FDIRCSession *session, NSTimeInterval seconds)
+{
+	[session setValue:@(CFAbsoluteTimeGetCurrent() - seconds) forKey:@"lastReceived"];
+}
+
+FD_TEST(silentServerIsPingedOnceThenGivenUp)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	SetSilence(session, 60);
+	[session checkKeepalive];
+	FDExpectEqual(recorder.sent.count, (NSUInteger)0);
+	// Past 90 s of silence: one PING, and no second one while it is unanswered.
+	SetSilence(session, 91);
+	[session checkKeepalive];
+	[session checkKeepalive];
+	FDExpectEqual(recorder.sent.count, (NSUInteger)1);
+	FDExpect([recorder.sent.firstObject hasPrefix:@"PING :fadim-"]);
+	FDExpect(!recorder.disconnected);
+	// Still unanswered a minute later: the connection is given up, so the account reconnects.
+	SetSilence(session, 151);
+	[session checkKeepalive];
+	FDExpect(recorder.disconnected);
+	FDExpectEqualObjects(recorder.disconnectError.domain, FDIRCSessionErrorDomain);
+	FDExpectEqual(recorder.disconnectError.code, (NSInteger)FDIRCSessionErrorPingTimedOut);
+}
+
+FD_TEST(anyLineFromTheServerAnswersTheKeepalive)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	SetSilence(session, 91);
+	[session checkKeepalive];
+	FDExpectEqual(recorder.sent.count, (NSUInteger)1);
+	[session connection:session.connection didReceiveLine:[@":irc.example.net NOTICE me :still here" dataUsingEncoding:NSUTF8StringEncoding]];
+	[session checkKeepalive];
+	FDExpectEqual(recorder.sent.count, (NSUInteger)1);
+	FDExpect(!recorder.disconnected);
+	// The next silence starts a new round: another PING, not a disconnect.
+	SetSilence(session, 151);
+	[session checkKeepalive];
+	FDExpectEqual(recorder.sent.count, (NSUInteger)2);
+	FDExpect(!recorder.disconnected);
+}
+
 FD_TEST(queuedLinesAreSentBeforeQuit)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];
