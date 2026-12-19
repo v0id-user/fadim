@@ -90,7 +90,8 @@ tests. `make irc-test` starts a test copy of the built app against IRC servers
 and bouncers running on 127.0.0.1 and checks what it shows; it never uses your
 own Fadim settings, Keychain or a public network. It needs `ergo`, `soju` and
 `sojudb`, and ZNC on `PATH`, and [uv](https://docs.astral.sh/uv/).
-See [tests/README.md](tests/README.md).
+`make CONFIG=Release irc-test` runs the same tests on the release build; CI runs
+both builds on every push. See [tests/README.md](tests/README.md).
 
 ## Documents
 

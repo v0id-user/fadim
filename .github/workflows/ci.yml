@@ -9,8 +9,14 @@ permissions:
 
 jobs:
   build-and-test:
+    name: build and test (${{ matrix.config }})
     runs-on: macos-15
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # Release is the universal, optimized build people run; Debug is the one development uses.
+        config: [Debug, Release]
     env:
       ERGO_VERSION: v2.19.1
       SOJU_VERSION: v0.11.1
@@ -19,10 +25,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build
-        run: make -j"$(sysctl -n hw.ncpu)" app
+        run: make -j"$(sysctl -n hw.ncpu)" CONFIG="${{ matrix.config }}" app
 
       - name: Unit tests
-        run: make unit-test
+        run: make CONFIG="${{ matrix.config }}" unit-test
 
       - uses: actions/setup-go@v5
         with:
@@ -57,12 +63,12 @@ jobs:
           export FADIM_SOJUDB=~/fadim-test-servers/sojudb
           export FADIM_ZNC=~/fadim-test-servers/znc/bin/znc
           export FADIM_REQUIRE_SERVERS=1
-          make irc-test
+          make CONFIG="${{ matrix.config }}" irc-test
 
       - name: Keep the test output
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: irc-test-output
-          path: build/Debug/tests/irc
+          name: irc-test-output-${{ matrix.config }}
+          path: build/${{ matrix.config }}/tests/irc
           retention-days: 7
