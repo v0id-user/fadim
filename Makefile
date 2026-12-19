@@ -66,8 +66,9 @@ include build-support/app.mk
 include build-support/tests.mk
 include build-support/icon.mk
 
+# Quits only this build's copy, never a Fadim installed elsewhere.
 run: app
-	@pkill -x Fadim 2>/dev/null || true
+	@pkill -f '^$(abspath $(APP))/Contents/MacOS/Fadim' 2>/dev/null || true
 	open $(APP)
 
 clean:
