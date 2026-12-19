@@ -1330,7 +1330,11 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		if (found < 0) { FDFail([@"no transcript result shows " stringByAppendingString:w[1]]); return YES; }
 		content.string = @"";
 		[table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)found] byExtendingSelection:NO];
-		FDPoll([w[0] doubleValue], @"the transcript to show", ^BOOL{ return content.string.length > 0; });
+		// The viewer shows "Loading..." while it renders the transcript on another thread.
+		FDPoll([w[0] doubleValue], @"the transcript to show", ^BOOL{
+			NSOperation *rendering = [viewer valueForKey:@"displayOperation"];
+			return (!rendering || rendering.isFinished) && content.string.length > 0 && ![content.string isEqualToString:@"Loading..."];
+		});
 		return NO;
 	} else if ([command isEqualToString:@"expect-log-content"]) {
 		NSTextView *content = [FDLogViewer() valueForKey:@"textView_content"];
