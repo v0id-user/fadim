@@ -20,25 +20,22 @@ make irc-test        # needs ergo and soju; see tests/README.md
 Open work, in the order it is being done. Each item is closed only with evidence
 in the tables below.
 
-1. Message view recovery after its WebContent process exits: messages, order,
-   scroll position, marks, topic and style come back without the chat log. The
-   view holds a bounded number of messages, so its memory stops growing.
-2. The Edit menu shows Start Dictation twice and Emoji & Symbols three times.
-3. Reconnection: server disconnects, temporary failures, backoff, rejoin, SASL after
+1. The Edit menu shows Start Dictation twice and Emoji & Symbols three times.
+2. Reconnection: server disconnects, temporary failures, backoff, rejoin, SASL after
    reconnect, no duplicate connections or messages, several networks at once with
    independent failures, simulated sleep/wake and network path changes.
-4. IRC features through the app: nick completion, channel list, autojoin, connect
+3. IRC features through the app: nick completion, channel list, autojoin, connect
    commands, join/part/quit visibility, MONITOR, WHO, NickServ and ChanServ,
    SASL EXTERNAL with a client certificate chosen in the account settings, STS.
-5. Bouncers with real servers: soju and ZNC (buffer playback, `znc.in/playback`,
+4. Bouncers with real servers: soju and ZNC (buffer playback, `znc.in/playback`,
    reconnects, several clients and networks).
-6. Log search through the app: indexing, results, Arabic, several accounts,
+5. Log search through the app: indexing, results, Arabic, several accounts,
    retention, a missing or corrupt index, no secrets in logs or the index.
-7. A Fadim application icon in the classic Mac OS X style.
-8. An explicit, non-destructive import from an Adium profile.
-9. Measurements: scrolling frame rate, rendering latency, long runs, thousands of
+6. A Fadim application icon in the classic Mac OS X style.
+7. An explicit, non-destructive import from an Adium profile.
+8. Measurements: scrolling frame rate, rendering latency, long runs, thousands of
    members, repeated connections and windows.
-10. Quality pass (dead code, warnings, leaks) and documentation; the final CI run.
+9. Quality pass (dead code, warnings, leaks) and documentation; the final CI run.
 
 ## Requirements
 
@@ -139,6 +136,8 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 | WKWebView | Done | commit c86aa4e; every integration scenario passes on the debug and release builds; docs/decisions.md |
 | Bundled message styles draw as designed | Done | `styles`: all seven load their own stylesheet, show their header and topic, and keep the newest message in view; a snapshot of each. Five of them drew without their stylesheets in the legacy view |
 | The message view loads nothing from the network or outside Fadim's folders | Done | `untrusted`: a local web server sees no connection; a stylesheet outside the allowed folders is refused |
+| Recovery after the WebContent process ends | Done | `recovery`: in each of the seven styles, with logging off and a 300-message limit, 367 lines from two senders with a mention and a focus mark fill the view; the process is then ended with the reader scrolled up, twice in a row while the page is drawn again, in a tab behind another, and while 40 more lines stream in; the same text, marks, scroll position (within 2 points), topic and stylesheet come back, and every line from the first kept to the last shows once and in order. Passes on the debug and release builds (commits aa5e3b4, 9dd3318) |
+| The view's memory is bounded | Done | the default scrollback limit keeps the last 5,000 messages. `flood`: 20,000 lines in four bursts; after each the view holds 5,000 to 5,500 lines ending at the newest, and WebContent stays between 170 and 330 MB, where every message kept grows to 824 MB (docs/performance.md) |
 | Topic edits only from the user | Done | `untrusted`: a page script's edit sends nothing; a real double-click, typing and Return sends TOPIC |
 
 ### History
@@ -181,6 +180,7 @@ Measured on the release build; method and details in docs/performance.md.
 | Start-up, later launches | median 0.31 s |
 | Start-up, empty profile | 0.42 s; 0.97 to 1.80 s when the binary has never run |
 | Idle in a channel | 0.05 to 0.15% of one core; Fadim 61 to 68 MB, plus 15 to 16 MB for the message view's WebContent process |
+| A view with 20,000 long lines | WebContent 170 to 330 MB with the default limit of 5,000 messages; 824 MB with every message kept |
 | 1,000-message burst in a 300-member channel | the last message on screen 0.2 to 0.5 s after it was sent |
 | Bundle | 40 MB universal (Adium.app: 64 MB) |
 | Scrolling frame rate | not measured |

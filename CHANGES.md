@@ -44,5 +44,9 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
 - Long runs of messages from one person stay visible (WebKit stopped drawing
   past about 500 nested messages)
 - The chat follows new messages only while you are at the bottom; scrolling up
-  to read is never interrupted
+  to read is never interrupted (Renkoo's smooth scrolling stops too)
+- The message view runs on WKWebView. If its web process ends, the view draws
+  its messages, marks and topic again and puts you back where you were
+- A chat view keeps its last 5,000 messages; older ones leave the view (the
+  chat log keeps them when logging is on)
 - Messages typed just before quitting are sent instead of dropped

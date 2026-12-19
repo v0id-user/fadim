@@ -62,10 +62,21 @@ styles in a WebContent process of its own, apart from Fadim's. The legacy
   edited to the text it already had sends nothing, since the server announces
   every TOPIC to the channel.
 - Mention and focus marks are drawn in a view over the scroller's edge, from
-  positions the page reports.
-- If the WebContent process exits, the view loads its template again. The
-  messages it showed are gone from the view; with logging on, the chat log
-  keeps them.
+  positions the page reports. Each mark is a comment at the start of the
+  message it marks, so it stays on that message when the view is resized and
+  lines wrap again, and leaves with it.
+- The view keeps the messages it shows, up to its scrollback limit (5,000 by
+  default). If the WebContent process exits, the view loads its template again
+  and draws them again: same order, groups, focus classes, marks, topic and
+  style, and a reader who had scrolled up goes back to the same place.
+  Messages that arrive meanwhile follow them. This needs no chat log, so it
+  works with logging off.
+- Past the limit, the oldest messages leave the page in whole groups, a tenth
+  of the limit at a time, so the WebContent process stops growing with the
+  conversation. A reader scrolled up keeps the same messages in view. The
+  limit is the `Scrollback Limit` preference in the message display group;
+  0 keeps every message. It has no control in the preferences window yet,
+  because the compiled nibs cannot be changed without Xcode.
 
 The `styles` scenario checks all seven bundled styles and saves a snapshot of
 each. On the last build with the legacy view, five of them (Mockie, Renkoo,

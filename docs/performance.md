@@ -82,8 +82,11 @@ settled at 115.0 MB.
 
 The `flood` scenario measures Fadim's own reading, apart from any server's
 limits: a minimal server written into the test, which waits for a slow client
-instead of dropping it, writes 10,000 lines of 434 bytes (4.34 MB) to one channel
-as fast as Fadim takes them. Three runs on the release build of commit b26f5a0:
+instead of dropping it, writes full-length lines (434 bytes each) to one channel
+as fast as Fadim takes them. It runs twice, each time on a fresh profile.
+
+First the view keeps every message: 10,000 lines (4.34 MB) in one burst. Three
+runs on the release build of commit b26f5a0, before the scrollback limit:
 
 | | Fadim | WebContent |
 | --- | --- | --- |
@@ -98,12 +101,32 @@ Fadim's reader takes the lines as fast as the server writes them; the time goes
 into building and drawing the messages. No real server sends one client
 anywhere near 800 lines a second.
 
+### The scrollback limit
+
+A message view keeps its last 5,000 messages by default, so the WebContent
+process stops growing with the conversation. The second run of `flood` sends
+20,000 lines in four bursts of 5,000, with the default limit, and reads the
+WebContent footprint after each. A scratch run of the same 20,000 lines with
+every message kept is beside it. Release build, commit 9dd3318:
+
+| Lines received | WebContent, every message kept | WebContent, last 5,000 kept |
+| --- | --- | --- |
+| 5,000 | 186.6 MB | 183.8 MB |
+| 10,000 | 391.2 MB | 259.3 MB |
+| 15,000 | 612.1 MB | 217.9 MB |
+| 20,000 | 823.9 MB | 233.0 MB |
+| 5 s later | 759.8 MB | 173.5 MB |
+
+Kept whole, the view grows by about 210 MB for every 5,000 long lines. Limited,
+it has stayed between 170 and 330 MB in every run so far, however many lines
+came; where in that range depends on when WebKit's collector last ran. After each burst the view holds 5,000 to
+5,500 lines, ending at the newest; Fadim's own footprint stays between 117 and
+161 MB.
+
 ## Not measured
 
 - Scrolling smoothness (frame rate). The `busy` scenario only checks that the
   view stays where the reader scrolled.
-- The WebContent process's memory grows with every message the view holds: a
-  view with 10,000 long lines uses over 300 MB.
 - Channels larger than 300 members, and several networks at once.
 - Adium's own start-up and memory: the tests never launch Adium.
 - Energy use.
