@@ -88,7 +88,7 @@ static NSTimer				*timer_savingOfAccountCache = nil;
 		 * We've done our final save, though; don't let the timer fire again.
 		 */		
 		[timer_savingOfAccountCache invalidate];
-		[timer_savingOfAccountCache release]; timer_savingOfObjectCache = nil;
+		[timer_savingOfAccountCache release]; timer_savingOfAccountCache = nil;
 	}
 }
 
