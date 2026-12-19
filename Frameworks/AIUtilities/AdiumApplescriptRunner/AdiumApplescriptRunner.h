@@ -14,13 +14,19 @@
  * write to the Free Software Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
+/*!
+ * @brief Runs AppleScripts outside Fadim's process, one /usr/bin/osascript per script
+ *
+ * A script that hangs or crashes cannot take Fadim with it, and nothing is shared with other apps.
+ */
+@interface AdiumApplescriptRunner : NSObject
 
-@interface AdiumApplescriptRunner : NSObject {
-	NSMutableDictionary	*runningApplescriptsDict;
-	NSMutableArray		*pendingApplescriptsArray;
-	BOOL				applescriptRunnerIsReady;	
-}
-
+/*!
+ * @brief Run the script at path, calling function with arguments (strings), or its run handler when function is nil
+ *
+ * When it finishes, target receives selector (applescriptDidRun:resultString:) on the main thread with userInfo and
+ * the script's result as a string, or nil if the script failed.
+ */
 - (void)runApplescriptAtPath:(NSString *)path
 					function:(NSString *)function
 				   arguments:(NSArray *)arguments

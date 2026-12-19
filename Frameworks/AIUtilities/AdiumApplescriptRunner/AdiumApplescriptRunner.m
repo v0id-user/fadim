@@ -16,177 +16,81 @@
 
 #import "AdiumApplescriptRunner.h"
 
-@interface AdiumApplescriptRunner ()
-- (void)applescriptRunnerIsReady:(NSNotification *)inNotification;
-- (void)applescriptRunnerDidQuit:(NSNotification *)inNotification;
-- (void)applescriptDidRun:(NSNotification *)inNotification;
-@end
+// osascript runs this with argv = {script path, handler name or "", arguments...}. The arguments reach the
+// script as a list, never as source text, and the handler name is checked to be a plain identifier first.
+static NSString *const FDCallHandler =
+	@"on run argv\n"
+	@"set theScript to load script (POSIX file (item 1 of argv))\n"
+	@"set theHandler to item 2 of argv\n"
+	@"if (count of argv) > 2 then\n"
+	@"set theArguments to items 3 thru -1 of argv\n"
+	@"else\n"
+	@"set theArguments to {}\n"
+	@"end if\n"
+	@"if theHandler is \"\" then return run theScript\n"
+	@"set theCall to theHandler & \"(\"\n"
+	@"repeat with i from 1 to count of theArguments\n"
+	@"if i > 1 then set theCall to theCall & \", \"\n"
+	@"set theCall to theCall & \"item \" & i & \" of a\"\n"
+	@"end repeat\n"
+	@"set theCall to theCall & \")\"\n"
+	@"return run script (\"on run {s, a}\" & return & \"tell s to \" & theCall & return & \"end run\") with parameters {theScript, theArguments}\n"
+	@"end run";
 
 @implementation AdiumApplescriptRunner
-- (id)init
-{
-	if ((self = [super init])) {
-		NSDistributedNotificationCenter *distributedNotificationCenter = [NSDistributedNotificationCenter defaultCenter];
-		[distributedNotificationCenter addObserver:self
-										  selector:@selector(applescriptRunnerIsReady:)
-											  name:@"AdiumApplescriptRunner_IsReady"
-											object:nil];
-		[distributedNotificationCenter addObserver:self
-										  selector:@selector(applescriptRunnerDidQuit:)
-											  name:@"AdiumApplescriptRunner_DidQuit"
-											object:nil];
-		
-		[distributedNotificationCenter addObserver:self
-										  selector:@selector(applescriptDidRun:)
-											  name:@"AdiumApplescript_DidRun"
-											object:nil];	
-		
-		//Check for an existing AdiumApplescriptRunner; if there is one, it will respond with AdiumApplescriptRunner_IsReady
-		[distributedNotificationCenter postNotificationName:@"AdiumApplescriptRunner_RespondIfReady"
-													 object:nil
-												   userInfo:nil
-										 deliverImmediately:NO];
-	}
-	
-	return self;
-}
 
-- (void)dealloc
-{
-	[[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
-	
-	[[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"AdiumApplescriptRunner_Quit"
-																   object:nil
-																 userInfo:nil
-													   deliverImmediately:NO];
-
-	[super dealloc];
-}
-
-- (void)_executeApplescriptWithDict:(NSDictionary *)executionDict
-{
-	[[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"AdiumApplescriptRunner_ExecuteScript"
-																   object:nil
-																 userInfo:executionDict
-													   deliverImmediately:NO];
-}
-
-- (void)launchApplescriptRunner
-{
-	NSString *applescriptRunnerPath = [[NSBundle mainBundle] pathForResource:@"AdiumApplescriptRunner"
-																	  ofType:nil
-																 inDirectory:nil];
-	
-	//Houston, we are go for launch.
-	if (applescriptRunnerPath) {
-		LSLaunchFSRefSpec spec;
-		FSRef appRef;
-		OSStatus err = FSPathMakeRef((UInt8 *)[applescriptRunnerPath fileSystemRepresentation], &appRef, NULL);
-		if (err == noErr) {
-			spec.appRef = &appRef;
-			spec.numDocs = 0;
-			spec.itemRefs = NULL;
-			spec.passThruParams = NULL;
-			spec.launchFlags = kLSLaunchDontAddToRecents | kLSLaunchDontSwitch | kLSLaunchNoParams | kLSLaunchAsync;
-			spec.asyncRefCon = NULL;
-			err = LSOpenFromRefSpec(&spec, NULL);
-			
-			if (err != noErr) {
-				NSLog(@"Could not launch %@",applescriptRunnerPath);
-			}
-		}
-	} else {
-		NSLog(@"Could not find AdiumApplescriptRunner...");
-	}
-}
-
-/*!
- * @brief Run an applescript, optinally calling a function with arguments, and notify a target/selector with its output when it is done
- */
 - (void)runApplescriptAtPath:(NSString *)path function:(NSString *)function arguments:(NSArray *)arguments notifyingTarget:(id)target selector:(SEL)selector userInfo:(id)userInfo
 {
-	NSString *uniqueID = [[NSProcessInfo processInfo] globallyUniqueString];
-	
-	if (!runningApplescriptsDict) runningApplescriptsDict = [[NSMutableDictionary alloc] init];
-	
-	if (target && selector) {
-		[runningApplescriptsDict setObject:[NSDictionary dictionaryWithObjectsAndKeys:
-			target, @"target",
-			NSStringFromSelector(selector), @"selector",
-			userInfo, @"userInfo", nil]
-									forKey:uniqueID];
+	void (^finish)(NSString *) = ^(NSString *result) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (target && selector) [target performSelector:selector withObject:userInfo withObject:result];
+		});
+	};
+
+	NSString *handler = function ?: @"";
+	NSCharacterSet *identifier = [NSCharacterSet characterSetWithCharactersInString:
+								  @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"];
+	if (!path || [handler rangeOfCharacterFromSet:[identifier invertedSet]].location != NSNotFound) {
+		NSLog(@"Not running AppleScript %@ with handler %@", path, handler);
+		finish(nil);
+		return;
 	}
 
-	NSDictionary *executionDict = [NSDictionary dictionaryWithObjectsAndKeys:
-		path, @"path",
-		(function ? function : @""), @"function",
-		(arguments ? arguments : [NSArray array]), @"arguments",
-		uniqueID, @"uniqueID",
-		nil];
-	
-	if (applescriptRunnerIsReady) {
-		[self _executeApplescriptWithDict:executionDict];
-		
-	} else {
-		if (!pendingApplescriptsArray) pendingApplescriptsArray = [[NSMutableArray alloc] init];
-		
-		[pendingApplescriptsArray addObject:executionDict];
-		
-		[self launchApplescriptRunner];
+	NSMutableArray *taskArguments = [NSMutableArray array];
+	for (NSString *line in [FDCallHandler componentsSeparatedByString:@"\n"]) {
+		[taskArguments addObject:@"-e"];
+		[taskArguments addObject:line];
 	}
-}
+	[taskArguments addObject:path];
+	[taskArguments addObject:handler];
+	for (id argument in arguments) [taskArguments addObject:[argument description]];
 
-- (void)applescriptRunnerIsReady:(NSNotification *)inNotification
-{
-	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-	NSDictionary	*executionDict;
-	
-	applescriptRunnerIsReady = YES;
-	
-	for (executionDict in pendingApplescriptsArray) {
-		[self _executeApplescriptWithDict:executionDict];		
+	NSTask *task = [[[NSTask alloc] init] autorelease];
+	NSPipe *output = [NSPipe pipe];
+	[task setExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/osascript"]];
+	[task setArguments:taskArguments];
+	[task setStandardInput:[NSFileHandle fileHandleWithNullDevice]];
+	[task setStandardOutput:output];
+	[task setStandardError:[NSFileHandle fileHandleWithNullDevice]];
+
+	NSError *error = nil;
+	if (![task launchAndReturnError:&error]) {
+		NSLog(@"Could not run AppleScript %@: %@", path, error);
+		finish(nil);
+		return;
 	}
-	
-	[pendingApplescriptsArray release]; pendingApplescriptsArray = nil;
-	[pool release];
-}
 
-- (void)applescriptRunnerDidQuit:(NSNotification *)inNotification
-{
-	applescriptRunnerIsReady = NO;
-}
-
-- (void)applescriptDidRun:(NSNotification *)inNotification
-{
-	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-	NSDictionary *userInfo = [inNotification userInfo];
-	NSString	 *uniqueID = [userInfo objectForKey:@"uniqueID"];
-
-	NSDictionary *targetDict = [runningApplescriptsDict objectForKey:uniqueID];
-	if (targetDict) {
-		// Prevent a secondary "finish" from returning in the middle of the invocation.
-		[targetDict retain];
-		
-		//No further need for this dictionary entry
-		[runningApplescriptsDict removeObjectForKey:uniqueID];
-		
-		//If there's no others, release the dictionary.
-		if (![runningApplescriptsDict count]) {
-			[runningApplescriptsDict release]; runningApplescriptsDict = nil;
+	// Read until the script closes its output, so a long result cannot fill the pipe and stall it.
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+		NSData *data = [[output fileHandleForReading] readDataToEndOfFile];
+		[task waitUntilExit];
+		NSString *result = nil;
+		if ([task terminationStatus] == 0) {
+			result = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+			if ([result hasSuffix:@"\n"]) result = [result substringToIndex:[result length] - 1];
 		}
-		
-		id			 target = [targetDict objectForKey:@"target"];
-		//Selector will be of the form applescriptDidRun:resultString:
-		SEL			 selector = NSSelectorFromString([targetDict objectForKey:@"selector"]);
-		
-		//Notify our target
-		[target performSelector:selector
-					 withObject:[targetDict objectForKey:@"userInfo"]
-					 withObject:[userInfo objectForKey:@"resultString"]];
-		
-		[targetDict release];
-	}
-	[pool release];
+		finish(result);
+	});
 }
 
 @end

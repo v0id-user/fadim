@@ -314,6 +314,7 @@ def scenario_channel(ctx) -> list[str]:
         "irc-type #fadim hello from fadim",
         "irc-type #fadim مرحبا بالعالم — نص عربي",
         "irc-type #fadim /me waves",
+        "irc-type #fadim uptime: %_uptime",
         "wait-text peer 20 private hello",
         "get-info peer",
         "wait 1",
@@ -364,6 +365,10 @@ def scenario_channel(ctx) -> list[str]:
         peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG #fadim :hello from fadim"), "plain message")
         peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG #fadim :مرحبا بالعالم — نص عربي"), "Arabic message, unchanged")
         peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG #fadim :\x01ACTION waves\x01"), "/me as CTCP ACTION")
+        # The bundled Uptime script replaces the keyword; it runs in osascript, outside Fadim.
+        uptime = peer.expect(lambda l: l.startswith(":fadimuser!") and "PRIVMSG #fadim :uptime: " in l, "message with %_uptime")
+        if "%_uptime" in uptime or uptime.endswith("uptime: "):
+            raise Failure(f"%_uptime was not replaced: {uptime!r}")
         peer.send("PRIVMSG fadimuser :private hello")
 
         other = ctx.peer("peer2", ergo.port)
