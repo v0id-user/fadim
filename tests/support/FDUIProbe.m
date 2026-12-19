@@ -49,7 +49,8 @@
  *   irc-join <#channel>               open the channel the way Join Chat does
  *   irc-query <nick>                  open a private chat
  *   irc-type <chat> <text>            type into the chat's message field and press Return
- *   select <chat>                     show the chat's tab (it becomes active only if its window is main)
+ *   select <chat>                     show the chat's tab and wait until its view is on screen at its size
+ *                                     (it becomes active only if its window is main)
  *   activate <chat>                   show the chat and make it the active chat, as its window does when it is
  *                                     the main window; the test app runs behind the user's apps, so its window
  *                                     is not main and select alone leaves the chat inactive
@@ -768,6 +769,18 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		if (!chat) { FDFail([@"no chat " stringByAppendingString:argument]); return YES; }
 		[[adium interfaceController] setActiveChat:chat];
 		if ([command isEqualToString:@"activate"]) [[adium interfaceController] chatDidBecomeActive:chat];
+		// A reader acts on a tab once it is on screen. Its view takes its size a moment after it is shown,
+		// and until then a scroll lands at a place the resize moves again.
+		NSString *name = argument;
+		FDPollProblem(5, [NSString stringWithFormat:@"%@ to be on screen at its size", name], ^NSString *{
+			WKWebView *webView = FDWebView(FDChat(name));
+			if (!webView.window || webView.isHiddenOrHasHiddenAncestor) return @"its view is not shown";
+			double inner = [FDJS(FDChat(name), @"window.innerHeight") doubleValue] * webView.pageZoom;
+			if (fabs(inner - NSHeight(webView.bounds)) > 1)
+				return [NSString stringWithFormat:@"the page is %.0f high, its view %.0f", inner, NSHeight(webView.bounds)];
+			return nil;
+		});
+		return NO;
 	} else if ([command isEqualToString:@"wait-text"]) {
 		NSArray *w = FDWords(argument, 2);
 		NSString *name = w[0], *text = w[2];
