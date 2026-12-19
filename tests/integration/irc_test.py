@@ -17,6 +17,7 @@ server is missing is reported as SKIP, never as a pass.
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -333,6 +334,7 @@ class FaultProxy:
         self.open_now = 0
         self.most_open = 0
         self.resetting = False
+        self.cut_marker: bytes | None = None
         self.listeners: list[socket.socket] = []
         self.log = (self.dir / "proxy.log").open("w", encoding="utf-8")
         self.listen()
@@ -397,15 +399,36 @@ class FaultProxy:
                 self.most_open = max(self.most_open, self.open_now)
                 open_now = self.open_now
             self.note(f"relaying a connection ({open_now} open)")
-            for source, sink in ((client, upstream), (upstream, client)):
-                threading.Thread(target=self._pump, args=(source, sink, pair, ended), daemon=True).start()
+            for source, sink, downstream in ((client, upstream, False), (upstream, client, True)):
+                threading.Thread(target=self._pump, args=(source, sink, pair, ended, downstream), daemon=True).start()
 
-    def _pump(self, source: socket.socket, sink: socket.socket, pair: list[socket.socket], ended: threading.Event) -> None:
+    def cut_after(self, marker: str) -> None:
+        """End the connection right after the line holding the marker reaches Fadim, as a link that
+        drops part way through a replay."""
+        with self.lock:
+            self.cut_marker = marker.encode()
+
+    def _pump(self, source: socket.socket, sink: socket.socket, pair: list[socket.socket], ended: threading.Event,
+              downstream: bool) -> None:
+        tail = b""
         try:
             while True:
                 data = source.recv(65536)
                 if not data:
                     break
+                with self.lock:
+                    marker = self.cut_marker if downstream else None
+                if marker:
+                    # The marker may straddle two reads: look in the end of the last one too.
+                    previous, tail = tail, data[-len(marker):]
+                    found = (previous + data).find(marker)
+                    if found >= 0:
+                        end = data.find(b"\n", max(0, found + len(marker) - len(previous)))
+                        sink.sendall(data[:end + 1] if end >= 0 else data)
+                        with self.lock:
+                            self.cut_marker = None
+                        self.note(f"cut a connection after {marker.decode()}")
+                        break
                 sink.sendall(data)
         except OSError:
             pass
@@ -444,6 +467,47 @@ class FaultProxy:
         self.refuse()
         self.cut()
         self.log.close()
+
+
+class Znc:
+    """ZNC with one user and a network per upstream port, each joined to its channel. The channel
+    buffers are kept after each replay, so every attach replays them whole and Fadim must drop what
+    it already showed."""
+
+    def __init__(self, work: Path):
+        self.binary = find_tool("znc")
+        self.dir = work / "znc"
+        self.port = free_port()
+        self.proc: subprocess.Popen | None = None
+
+    def start(self, user: str, password: str, networks: dict[str, tuple[int, str, str]]) -> None:
+        """networks: name → (upstream port, nick, channel)."""
+        (self.dir / "configs").mkdir(parents=True)
+        blocks = "".join(
+            f"\t<Network {name}>\n\t\tNick = {nick}\n\t\tAltNick = {nick}_\n\t\tIdent = {nick}\n"
+            f"\t\tServer = 127.0.0.1 {port}\n\t\t<Chan {channel}>\n\t\t</Chan>\n\t</Network>\n"
+            for name, (port, nick, channel) in networks.items())
+        (self.dir / "configs" / "znc.conf").write_text(
+            "Version = 1.10.3\n"
+            "LoadModule = saslplainauth\n"
+            "ConnectDelay = 0\n"
+            "ServerThrottle = 0\n"
+            f"<Listener irc>\n\tHost = 127.0.0.1\n\tPort = {self.port}\n\tIPv4 = true\n\tIPv6 = false\n"
+            "\tSSL = false\n\tAllowWeb = false\n</Listener>\n"
+            f"<User {user}>\n\tPass = plain#{password}\n\tAdmin = true\n\tRealName = Fadim ZNC test\n"
+            "\tChanBufferSize = 1000\n\tAutoClearChanBuffer = false\n\tAutoClearQueryBuffer = false\n"
+            f"{blocks}</User>\n")
+        self.proc = subprocess.Popen([self.binary, "--datadir", str(self.dir), "--foreground"], cwd=self.dir,
+                                     stdout=(self.dir / "znc.log").open("w"), stderr=subprocess.STDOUT)
+        try:
+            wait_for_port(self.port)
+        except RuntimeError as error:
+            raise RuntimeError(f"{error}; ZNC said: {(self.dir / 'znc.log').read_text(errors='replace')[-800:]}") from None
+
+    def stop(self) -> None:
+        if self.proc:
+            self.proc.terminate()
+            self.proc.wait(10)
 
 
 class Soju:
@@ -953,6 +1017,155 @@ def scenario_bouncer(ctx) -> list[str]:
     ctx.record_app(status, output)
     return failures
 
+
+
+def chat_log_times(home: Path, account: str, channel: str) -> dict[str, datetime.datetime]:
+    """When Fadim's chat log says each message was said, by its text."""
+    logs = home / "Library" / "Application Support" / "Fadim" / "Users" / "Default" / "Logs" / f"IRC.{account}" / channel
+    times = {}
+    for log in sorted(logs.rglob("*.xml")):
+        for stamp, body in re.findall(r'<message [^>]*time="([^"]+)"[^>]*>(.*?)</message>', log.read_text(encoding="utf-8")):
+            text = re.sub(r"<[^>]+>", "", body)
+            times.setdefault(text, datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z"))
+    return times
+
+
+def chat_log_senders(home: Path, account: str, channel: str) -> dict[str, str]:
+    logs = home / "Library" / "Application Support" / "Fadim" / "Users" / "Default" / "Logs" / f"IRC.{account}" / channel
+    senders = {}
+    for log in sorted(logs.rglob("*.xml")):
+        for sender, body in re.findall(r'<message sender="([^"]*)"[^>]*>(.*?)</message>', log.read_text(encoding="utf-8")):
+            senders.setdefault(re.sub(r"<[^>]+>", "", body), sender)
+    return senders
+
+
+def scenario_znc(ctx) -> list[str]:
+    """Through ZNC, with two networks as two accounts: one signs in with the server password, the other
+    with SASL. ZNC keeps its buffers, so every attach replays everything it holds: Fadim shows each line
+    once, in the order it was said, at the time it was said, and raises no alert for the replay while a
+    live mention still alerts. A line another client of the same user sends shows as Fadim's own. A
+    replay cut part way through is completed after the reconnect, with nothing repeated or lost. The
+    second network keeps its connection throughout."""
+    ergo = ctx.ergo()
+    zpeer = ctx.peer("zpeer", ergo.port)
+    zpeer.send("JOIN #zone")
+    zpeer.expect(lambda l: " 366 zpeer #zone " in l, "zpeer in #zone")
+    ypeer = ctx.peer("ypeer", ergo.port)
+    ypeer.send("JOIN #ztwo")
+    ypeer.expect(lambda l: " 366 ypeer #ztwo " in l, "ypeer in #ztwo")
+    znc = ctx.znc("fadim", "znc-pass-1", {"one": (ergo.port, "fadimz1", "#zone"), "two": (ergo.port, "fadimz2", "#ztwo")})
+    zpeer.expect(lambda l: l.startswith(":fadimz1!") and " JOIN #zone" in l, "ZNC joining #zone", timeout=60)
+    ypeer.expect(lambda l: l.startswith(":fadimz2!") and " JOIN #ztwo" in l, "ZNC joining #ztwo", timeout=60)
+    # Network one goes through a relay that can cut the link part way through a replay.
+    relay = FaultProxy(ctx.work, "relay", znc.port)
+    ctx.servers.append(relay)
+
+    def say(peer: Peer, channel: str, word: str, numbers: range) -> None:
+        for n in numbers:
+            peer.send(f"PRIVMSG {channel} :{word} {n} end")
+
+    # Said before Fadim first attaches: ZNC holds them for it.
+    say(zpeer, "#zone", "early", range(1, 4))
+    zpeer.send("PRIVMSG #zone :fadimz1: early mention")
+    say(ypeer, "#ztwo", "calm", range(1, 4))
+    zpeer.send("PING :held")
+    zpeer.expect(lambda l: "PONG" in l and "held" in l, "ergo taking the early lines")
+
+    steps = [
+        "debug-log",
+        f"irc-account fadimz1 127.0.0.1 {relay.port}", "irc-pref IRC:Use SSL=@bool:0",
+        "irc-pref IRC:Authentication=@int:1", "irc-password fadim/one:znc-pass-1",
+        f"irc-account fadimz2 127.0.0.1 {znc.port}", "irc-pref IRC:Use SSL=@bool:0",
+        "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/two", "irc-password znc-pass-1",
+        "irc-use fadimz1", "irc-connect", "irc-use fadimz2", "irc-connect",
+        "irc-use fadimz1", "wait-online 30", "wait-chat 30 #zone", "wait-text #zone 30 early 3 end",
+        "irc-use fadimz2", "wait-online 30", "wait-chat 30 #ztwo", "wait-text #ztwo 30 calm 3 end", "keep-connection",
+        "wait 2",
+        "expect-count #zone 1 early 1 end", "expect-count #zone 1 early 3 end", "expect-count #zone 1 fadimz1: early mention",
+        "expect-no-notification early mention",
+        "signal attached",
+        "wait-text #zone 30 live 3 end", "expect-notification 15 live mention",
+        "wait-text #zone 30 from the other client", "expect-count #zone 1 from the other client",
+        "signal other-seen",
+        # Detached, ZNC records what is said meanwhile and replays its whole buffer at the next attach.
+        "irc-use fadimz1", "irc-disconnect", "wait-offline 10", "signal detached", "wait-file 60 missed-sent",
+        "irc-password fadim/one:znc-pass-1", "irc-connect", "wait-online 30", "wait-text #zone 30 missed 5 end", "wait 2",
+        "expect-count #zone 1 early 1 end", "expect-count #zone 1 live 1 end", "expect-count #zone 1 missed 1 end",
+        "expect-count #zone 1 from the other client", "expect-no-notification missed mention",
+        # Detached again while a long run of lines is said; the replay of it is cut part way through.
+        "irc-disconnect", "wait-offline 10", "signal detached-2", "wait-file 60 bulk-sent",
+        "irc-password fadim/one:znc-pass-1", "irc-connect", "wait-online 30", "wait-text #zone 120 bulk 300 end", "wait 3",
+        "signal replayed",
+        "wait-text #zone 30 after 3 end",
+        "irc-use fadimz2", "expect-connection-same", "wait-text #ztwo 30 calm 6 end",
+        "save-text #zone znc-one.txt", "save-text #ztwo znc-two.txt",
+        "irc-use fadimz1", "irc-disconnect", "wait-offline 10",
+        "irc-use fadimz2", "irc-disconnect", "wait-offline 10",
+    ]
+    app = ctx.app(probe_script(*steps), limit=360)
+    failures: list[str] = []
+    missed_said = bulk_sent = 0.0
+    try:
+        ctx.wait_signal("attached", 90)
+        say(zpeer, "#zone", "live", range(1, 4))
+        zpeer.send("PRIVMSG #zone :fadimz1: live mention")
+        say(ypeer, "#ztwo", "calm", range(4, 7))
+        # Another client of the same ZNC user, on network one.
+        other = ctx.peer("fadimz1", znc.port, password="fadim/one:znc-pass-1")
+        other.send("PRIVMSG #zone :from the other client")
+        ctx.wait_signal("other-seen", 60)
+        ctx.wait_signal("detached", 60)
+        missed_said = time.time()
+        say(zpeer, "#zone", "missed", range(1, 6))
+        zpeer.send("PRIVMSG #zone :fadimz1: missed mention")
+        # Long enough that a replay stamped with the time it was sent would show a later time.
+        time.sleep(4)
+        ctx.go("missed-sent")
+        ctx.wait_signal("detached-2", 60)
+        say(zpeer, "#zone", "bulk", range(1, 301))
+        zpeer.send("PING :bulk")
+        zpeer.expect(lambda l: "PONG" in l and "bulk" in l, "ergo taking the bulk lines")
+        relay.cut_after("bulk 120 end")
+        bulk_sent = time.time()
+        ctx.go("bulk-sent")
+        ctx.wait_signal("replayed", 180)
+        say(zpeer, "#zone", "after", range(1, 4))
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+
+    one = (ctx.out / "app" / "znc-one.txt").read_text(encoding="utf-8") if (ctx.out / "app" / "znc-one.txt").exists() else ""
+    two = (ctx.out / "app" / "znc-two.txt").read_text(encoding="utf-8") if (ctx.out / "app" / "znc-two.txt").exists() else ""
+    failures += sequence_failures(one, r"\b(early|live|missed|bulk|after) (\d+) end", {"early": 3, "live": 3, "missed": 5, "bulk": 300, "after": 3})
+    failures += [f"#ztwo: {f}" for f in sequence_failures(two, r"\b(calm) (\d+) end", {"calm": 6})]
+    if "cut a connection after bulk 120 end" not in (relay.dir / "proxy.log").read_text():
+        failures.append("the replay was never cut part way through")
+    elif len(relay.attempts_since(bulk_sent)) < 2:
+        failures.append("Fadim did not reconnect after the replay was cut")
+    if relay.most_open > 1:
+        failures.append(f"Fadim held {relay.most_open} connections to ZNC at once")
+
+    home = ctx.out / "app" / "home"
+    times = chat_log_times(home, "fadimz1", "#zone")
+    said = datetime.datetime.fromtimestamp(missed_said, datetime.timezone.utc)
+    for n in range(1, 6):
+        logged = times.get(f"missed {n} end")
+        if not logged:
+            failures.append(f"missed {n} end is not in the chat log")
+        elif abs((logged - said).total_seconds()) > 2:
+            failures.append(f"missed {n} end is logged at {logged.isoformat()}, not when it was said ({said.isoformat()})")
+    if chat_log_senders(home, "fadimz1", "#zone").get("from the other client") != "fadimz1":
+        failures.append("the other client's line is not logged as Fadim's own")
+
+    debug = "".join(log.read_text(errors="replace") for log in (home / "Library" / "Logs").rglob("*.log"))
+    requests = " ".join(re.findall(r"IRC 127\.0\.0\.1 >> CAP REQ :(.*)", debug))
+    for cap in ("server-time", "batch", "znc.in/self-message"):
+        if cap not in requests.split():
+            failures.append(f"Fadim did not ask ZNC for {cap}")
+    if ">> CHATHISTORY" in debug or "*playback" in debug:
+        failures.append("Fadim asked ZNC for history it does not offer")
+    return failures
 
 class Listener:
     """A TCP port on 127.0.0.1 that counts the connections made to it."""
@@ -1767,6 +1980,7 @@ SCENARIOS = {
     "recovery": (scenario_recovery, ["ergo"]),
     "reconnect": (scenario_reconnect, ["ergo"]),
     "certfp": (scenario_certfp, ["ergo", "openssl"]),
+    "znc": (scenario_znc, ["ergo", "znc"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
@@ -1796,6 +2010,12 @@ class Context:
     def soju(self, upstream: int, user: str, password: str) -> Soju:
         server = Soju(self.work, upstream)
         server.start(user, password)
+        self.servers.append(server)
+        return server
+
+    def znc(self, user: str, password: str, networks: dict[str, tuple[int, str, str]]) -> Znc:
+        server = Znc(self.work)
+        server.start(user, password, networks)
         self.servers.append(server)
         return server
 
@@ -1855,7 +2075,9 @@ def main() -> int:
         run, tools = {**SCENARIOS, **EXTRA_SCENARIOS}[name]
         missing = [tool for tool in tools if not find_tool(tool)]
         if missing:
-            results.append((name, "SKIP", f"not installed: {', '.join(missing)}"))
+            # CI sets FADIM_REQUIRE_SERVERS, so a server it failed to provide fails the run.
+            verdict = "FAIL" if os.environ.get("FADIM_REQUIRE_SERVERS") else "SKIP"
+            results.append((name, verdict, f"not installed: {', '.join(missing)}"))
             continue
         scenario_out = out / name
         shutil.rmtree(scenario_out, ignore_errors=True)

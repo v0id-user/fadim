@@ -14,6 +14,7 @@ jobs:
     env:
       ERGO_VERSION: v2.19.1
       SOJU_VERSION: v0.11.1
+      ZNC_VERSION: 1.10.3
     steps:
       - uses: actions/checkout@v4
 
@@ -28,12 +29,15 @@ jobs:
           go-version: stable
           cache: false
 
+      # uv runs the test driver, and cmake for the ZNC build when the runner has none.
+      - uses: astral-sh/setup-uv@v6
+
       - name: Restore test servers
         id: servers
         uses: actions/cache@v4
         with:
           path: ~/fadim-test-servers
-          key: servers-${{ runner.os }}-${{ runner.arch }}-ergo-${{ env.ERGO_VERSION }}-soju-${{ env.SOJU_VERSION }}
+          key: servers-${{ runner.os }}-${{ runner.arch }}-ergo-${{ env.ERGO_VERSION }}-soju-${{ env.SOJU_VERSION }}-znc-${{ env.ZNC_VERSION }}-${{ hashFiles('tests/integration/build-znc.sh') }}
 
       - name: Build test servers
         if: steps.servers.outputs.cache-hit != 'true'
@@ -44,14 +48,15 @@ jobs:
           GOBIN=~/fadim-test-servers go install \
             "codeberg.org/emersion/soju/cmd/soju@$SOJU_VERSION" \
             "codeberg.org/emersion/soju/cmd/sojudb@$SOJU_VERSION"
-
-      - uses: astral-sh/setup-uv@v6
+          tests/integration/build-znc.sh ~/fadim-test-servers/znc
 
       - name: Integration tests
         run: |
           export FADIM_ERGO=~/fadim-test-servers/ergo
           export FADIM_SOJU=~/fadim-test-servers/soju
           export FADIM_SOJUDB=~/fadim-test-servers/sojudb
+          export FADIM_ZNC=~/fadim-test-servers/znc/bin/znc
+          export FADIM_REQUIRE_SERVERS=1
           make irc-test
 
       - name: Keep the test output
