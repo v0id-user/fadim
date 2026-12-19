@@ -118,6 +118,17 @@
  *   log-open <s> <text>               select the result row with the text in a cell, as a click does, and
  *                                     wait until the transcript shows
  *   expect-log-content <text>         fail unless the shown transcript contains the text
+ *   wait-icon <s> <what> <max> <png>  wait until an icon looks like the picture: its mean difference per channel
+ *                                     (0-255, drawn at 64 pixels) is at most max. <what> is app (NSApp's icon,
+ *                                     which alerts show), dock (the Dock tile), finder (the icon Finder shows for
+ *                                     the running bundle), about (the About box's picture) or generic (the
+ *                                     icon macOS gives an application that has none)
+ *   wait-icon-unlike <s> <what> <min> <png>   the same, until it differs by at least min
+ *                                     Instead of a PNG, @<name> compares with an icon kept by keep-icon.
+ *                                     <what>:center compares the middle half of both, where macOS 26 draws
+ *                                     an icon inside the plate it gives it
+ *   keep-icon <name> <what>           keep the icon as it is now, for wait-icon's @<name>
+ *   save-icon <what> <file>           write that icon to <out>/<file> as a 256-pixel PNG
  *   expect-no-notification <text>     fail if any notification so far contains the text
  *   wait-chat <s> <name>              wait until a chat with this name is open
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
@@ -131,6 +142,7 @@
  */
 
 #import <Cocoa/Cocoa.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Security/Security.h>
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
@@ -595,6 +607,59 @@ static NSArray *FDVisibleViews(Class kind)
 	NSMutableArray *found = [NSMutableArray array];
 	for (NSWindow *window in FDVisibleWindows()) FDCollectViews(window.contentView, kind, found);
 	return found;
+}
+
+/// The icon one part of Fadim shows, as wait-icon names it.
+static NSImage *FDIcon(NSString *what)
+{
+	if ([what isEqualToString:@"app"]) return NSApp.applicationIconImage;
+	if ([what isEqualToString:@"dock"]) {
+		NSView *tile = NSApp.dockTile.contentView;
+		return [tile isKindOfClass:[NSImageView class]] ? ((NSImageView *)tile).image : nil;
+	}
+	if ([what isEqualToString:@"finder"]) return [[NSWorkspace sharedWorkspace] iconForFile:NSBundle.mainBundle.bundlePath];
+	if ([what isEqualToString:@"generic"]) return [[NSWorkspace sharedWorkspace] iconForContentType:UTTypeApplicationBundle];
+	if ([what isEqualToString:@"about"]) {
+		for (NSWindow *window in FDVisibleWindows()) {
+			if (![window.windowController isKindOfClass:objc_getClass("LNAboutBoxController")]) continue;
+			NSMutableArray *buttons = [NSMutableArray array];
+			FDCollectViews(window.contentView, [NSButton class], buttons);
+			for (NSButton *button in buttons) {
+				if (button.image.size.width >= 100) return button.image;
+			}
+		}
+	}
+	return nil;
+}
+
+/// Icons kept by keep-icon, by name.
+static NSMutableDictionary<NSString *, NSImage *> *gKeptIcons;
+
+/// The image drawn into a square bitmap of the given side, over transparency.
+static NSBitmapImageRep *FDIconBitmap(NSImage *image, NSInteger side, BOOL center)
+{
+	NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:side pixelsHigh:side bitsPerSample:8
+	                                                           samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+	                                                               bytesPerRow:side * 4 bitsPerPixel:32];
+	memset(rep.bitmapData, 0, side * side * 4);
+	[NSGraphicsContext saveGraphicsState];
+	NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+	NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
+	NSSize size = image.size;
+	NSRect from = center ? NSMakeRect(size.width / 4, size.height / 4, size.width / 2, size.height / 2) : NSZeroRect;
+	[image drawInRect:NSMakeRect(0, 0, side, side) fromRect:from operation:NSCompositingOperationSourceOver fraction:1];
+	[NSGraphicsContext restoreGraphicsState];
+	return rep;
+}
+
+/// How far apart two images are: the mean difference per channel, 0 to 255, both drawn at 64 pixels.
+static double FDImageDifference(NSImage *a, NSImage *b, BOOL center)
+{
+	const NSInteger side = 64;
+	const uint8_t *one = FDIconBitmap(a, side, center).bitmapData, *two = FDIconBitmap(b, side, center).bitmapData;
+	double total = 0;
+	for (NSInteger i = 0; i < side * side * 4; i++) total += abs((int)one[i] - (int)two[i]);
+	return total / (side * side * 4);
 }
 
 /// Identities the probe loaded, added to what +[FDIRCClientCertificate availableCertificates] returns.
@@ -1185,6 +1250,38 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		NSDate *date = [NSDate dateWithTimeIntervalSinceNow:-[w[1] doubleValue] * 86400];
 		[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: date} ofItemAtPath:file error:NULL];
 		[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: date} ofItemAtPath:bundle error:NULL];
+	} else if ([command isEqualToString:@"wait-icon"] || [command isEqualToString:@"wait-icon-unlike"]) {
+		NSArray *w = FDWords(argument, 3);
+		BOOL like = [command isEqualToString:@"wait-icon"];
+		NSArray *part = [w[1] componentsSeparatedByString:@":"];
+		NSString *what = part[0], *path = w[3];
+		BOOL center = part.count > 1 && [part[1] isEqualToString:@"center"];
+		double bound = [w[2] doubleValue];
+		BOOL kept = [path hasPrefix:@"@"];
+		NSImage *picture = kept ? gKeptIcons[[path substringFromIndex:1]] : [[NSImage alloc] initWithContentsOfFile:path];
+		if (!picture) { FDFail([@"cannot read the picture " stringByAppendingString:path]); return YES; }
+		NSString *name = kept ? path : [path.stringByDeletingLastPathComponent.lastPathComponent stringByAppendingPathComponent:path.lastPathComponent];
+		FDPollProblem([w[0] doubleValue], [NSString stringWithFormat:@"the %@ icon to %@ %@", what, like ? @"look like" : @"differ from", name], ^NSString *{
+			NSImage *icon = FDIcon(what);
+			if (!icon) return [NSString stringWithFormat:@"there is no %@ icon", what];
+			double difference = FDImageDifference(icon, picture, center);
+			if (like ? difference > bound : difference < bound) return [NSString stringWithFormat:@"it differs by %.1f", difference];
+			FDReport([NSString stringWithFormat:@"icon %@ %@ %@: differs by %.1f", w[1], like ? @"is" : @"is not", name, difference]);
+			return nil;
+		});
+		return NO;
+	} else if ([command isEqualToString:@"keep-icon"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSImage *icon = FDIcon(w[1]);
+		if (!icon) { FDFail([@"there is no icon for " stringByAppendingString:w[1]]); return YES; }
+		if (!gKeptIcons) gKeptIcons = [NSMutableDictionary dictionary];
+		gKeptIcons[w[0]] = [icon copy];
+	} else if ([command isEqualToString:@"save-icon"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSImage *icon = FDIcon(w[0]);
+		if (!icon) { FDFail([@"there is no icon for " stringByAppendingString:w[0]]); return YES; }
+		NSData *png = [FDIconBitmap(icon, 256, NO) representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+		[png writeToFile:[gOut stringByAppendingPathComponent:w[1]] atomically:YES];
 	} else if ([command isEqualToString:@"log-search"]) {
 		NSArray *w = FDWords(argument, 2);
 		NSWindowController *viewer = FDLogViewer();

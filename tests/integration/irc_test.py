@@ -21,6 +21,7 @@ import datetime
 import hashlib
 import json
 import os
+import platform
 import plistlib
 import re
 import selectors
@@ -2708,6 +2709,90 @@ def read_results(path: Path) -> list[str]:
     return [row for row in path.read_text(encoding="utf-8").split("\n") if row] if path.exists() else []
 
 
+def scenario_icon(ctx) -> list[str]:
+    """Fadim's own icon wherever macOS and Fadim show it: Finder's icon for the bundle, the Dock tile
+    offline and online, the icon alerts use, and the About box. Choosing another dock icon changes the
+    Dock and alerts but never the bundle: Finder keeps Fadim's icon, and the bundle still passes a
+    strict signature check after the run. The bundle's icon file holds every size macOS asks for.
+
+    From macOS 26, Finder sets an icon that is not a full square on a grey plate of its own, so
+    there Finder's icon is checked to be Fadim's own (not the generic application icon) and to stay
+    the same, instead of equal to the drawing."""
+    ergo = ctx.ergo()
+    resources = ROOT / "Resources"
+    icns = resources / "Fadim.icns"
+    fadim = resources / "Dock Icons" / "Fadim.AdiumIcon"
+    red = resources / "Dock Icons" / "Adiumy Red.AdiumIcon"
+    bundle = ctx.app_path
+    failures: list[str] = []
+    if (bundle / "Icon\r").exists():
+        failures.append("the app under test already carries a custom icon file")
+    # The mean difference per channel, 0 to 255, at 64 pixels; the same picture redrawn stays
+    # well under the first, and two different icons stay over the second.
+    same, different = 4, 20
+    plated = int(platform.mac_ver()[0].split(".")[0]) >= 26
+    finder_is_fadim = (
+        ["keep-icon generic generic", f"wait-icon-unlike 20 finder:center {different} @generic"]
+        if plated else [f"wait-icon 20 finder {same} {icns}"])
+    app = ctx.app(probe_script(
+        *finder_is_fadim,
+        "save-icon finder finder-before.png",
+        "keep-icon finder-before finder",
+        f"wait-icon 20 app {same} {fadim / 'Asleep.png'}",
+        f"wait-icon 20 dock {same} {fadim / 'Asleep.png'}",
+        "save-icon dock dock-offline.png",
+        f"irc-account icons 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        f"wait-icon 20 dock {same} {fadim / 'Awake.png'}",
+        "save-icon dock dock-online.png",
+        "menu Fadim/About Fadim",
+        f"wait-icon 20 about {same} {resources / 'Awake_192.png'}",
+        "save-icon about about.png",
+        "app-pref Appearance Dock Icon=Adiumy Red",
+        f"wait-icon 20 dock {same} {red / 'Awake.png'}",
+        f"wait-icon-unlike 20 dock {different} {fadim / 'Awake.png'}",
+        f"wait-icon 20 app {same} {red / 'Asleep.png'}",
+        f"wait-icon 20 finder {same} @finder-before",
+        "save-icon finder finder-after-change.png",
+        "app-pref Appearance Dock Icon=Fadim",
+        f"wait-icon 20 dock {same} {fadim / 'Awake.png'}",
+        "irc-disconnect",
+        "wait-offline 10",
+    ), limit=120)
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    if status != 0:
+        failures.append(f"app probe exited {status}")
+
+    # Adium wrote the chosen dock icon into its own bundle as a custom Finder icon.
+    if (bundle / "Icon\r").exists():
+        failures.append("Fadim wrote a custom icon file into its bundle")
+    attributes = subprocess.run(["xattr", str(bundle)], capture_output=True, text=True).stdout.split()
+    if "com.apple.FinderInfo" in attributes:
+        failures.append("Fadim set Finder information on its bundle")
+    verify = subprocess.run(["codesign", "--verify", "--strict", str(bundle)], capture_output=True, text=True)
+    if verify.returncode != 0:
+        failures.append(f"the bundle fails a strict signature check after the run: {verify.stderr.strip()}")
+    info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+    icon_file = bundle / "Contents" / "Resources" / info.get("CFBundleIconFile", "")
+    if info.get("CFBundleIconFile") != "Fadim.icns" or not icon_file.is_file():
+        failures.append(f"the bundle's icon is {info.get('CFBundleIconFile')!r}, not Fadim.icns")
+    else:
+        iconset = ctx.out / "Fadim.iconset"
+        shutil.rmtree(iconset, ignore_errors=True)
+        subprocess.run(["iconutil", "-c", "iconset", str(icon_file), "-o", str(iconset)], check=True, capture_output=True)
+        sizes = {p.name for p in iconset.glob("*.png")}
+        wanted = {f"icon_{s}x{s}{scale}.png" for s in (16, 32, 128, 256, 512) for scale in ("", "@2x")}
+        if sizes != wanted:
+            failures.append(f"Fadim.icns holds {sorted(sizes)}, not every size from 16 to 1024 pixels")
+    for key, value in (("CFBundleName", "Fadim"), ("CFBundleDisplayName", "Fadim")):
+        if info.get(key) != value:
+            failures.append(f"{key} is {info.get(key)!r}, not {value!r}")
+    return failures
+
+
 def scenario_logs(ctx) -> list[str]:
     """Searching transcripts through the transcript viewer's own search field, across two accounts on
     one server: English and Arabic words, a 5,000-message history, a channel transcript opened from
@@ -2865,6 +2950,7 @@ SCENARIOS = {
     "features": (scenario_features, ["ergo"]),
     "sts": (scenario_sts, ["ergo"]),
     "logs": (scenario_logs, ["ergo"]),
+    "icon": (scenario_icon, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {

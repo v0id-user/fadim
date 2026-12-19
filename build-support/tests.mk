@@ -30,7 +30,7 @@ $(PROBE): tests/support/FDUIProbe.m
 	@mkdir -p $(@D)
 	@echo "  LD   FDUIProbe.dylib"
 	@$(CC) $(ARCHFLAGS) -isysroot $(SDK) -mmacosx-version-min=$(DEPLOYMENT_TARGET) -fobjc-arc \
-		-dynamiclib -framework Cocoa -framework WebKit -framework Security -o $@ $<
+		-dynamiclib -framework Cocoa -framework WebKit -framework Security -framework UniformTypeIdentifiers -o $@ $<
 
 unit-test: $(UNIT_BIN)
 	@$(UNIT_BIN)
