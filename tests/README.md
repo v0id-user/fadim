@@ -59,6 +59,7 @@ Scenarios (name one or more after the output folder to run only those):
 | `bouncer` | soju history replay: each message once, in order, with no events or notifications; a live mention after replay notifies |
 | `untrusted` | HTML, scripts and `javascript:` links from other users and in topics show as text; `irc://` links open channels, keyed channels and nicks; a link carrying CR LF is refused |
 | `busy` | 300 members and a burst of 1,000 messages; reports memory and CPU before, during and after |
+| `stall` | Fadim's main thread stops for 8 s while 3,000 long messages arrive; the server must not drop Fadim for reading slowly, and every message shows afterwards |
 | `perf` | start-up time over six launches, then CPU and memory while idle in a channel for 60 s. Runs only when named; see [docs/performance.md](../docs/performance.md) |
 
 To run one scenario by hand:

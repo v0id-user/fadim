@@ -20,6 +20,10 @@ or test that backs it.
   `requiredSASLNeverFallsBackToPass`, `failedSASLDisconnectsWithAuthenticationError`).
   The engine also knows SASL EXTERNAL, but Fadim has no setting to choose a client
   certificate, so it cannot be used yet.
+- A line from the server longer than 16 KiB closes the connection, and at most
+  4 MB of received data waits to be shown: past that Fadim stops reading until
+  it catches up. A server cannot make Fadim buffer without limit
+  (`Source/IRC/FDIRCConnection.m`).
 - Outgoing lines are rate limited (5 at once, then one every half second) so the
   server does not disconnect you for flooding. CTCP replies have their own limit
   (`ctcpRepliesAreRateLimited`).
