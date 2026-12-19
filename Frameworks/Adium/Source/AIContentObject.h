@@ -182,6 +182,8 @@
  *  @par	This can be used to tag messages with custom metadata which display engines can use to style them accordingly
  */
 - (void) addDisplayClass:(NSString *)className;
+/// Removes a class added with addDisplayClass:; displayClasses returns a copy.
+- (void) removeDisplayClass:(NSString *)className;
 
 /*!	@brief	Associate any object you want with this content object.
  *

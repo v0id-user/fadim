@@ -93,6 +93,11 @@
 	[customDisplayClasses addObject:className];
 }
 
+- (void) removeDisplayClass:(NSString *)className
+{
+	[customDisplayClasses removeObject:className];
+}
+
 - (NSMutableArray *)displayClasses
 {
 	NSMutableArray *classes = [NSMutableArray array];
