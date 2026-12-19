@@ -60,7 +60,11 @@
  *   expect-view-kept <chat> <s>       wait until the message view shows the kept text, marks and scroll
  *                                     position again (within 2 points)
  *   expect-notification <s> <text>    wait for a notification whose title or body contains the text
- *   save-menus <file>                 write the menu bar's menus and items to <out>/<file>
+ *   save-menus <file>                 write the menu bar's menus, items and submenus to <out>/<file>; items
+ *                                     AppKit keeps hidden (shortcut holders) and alternates are marked
+ *   check-menus                       fail if a menu shows two items that look and act the same (title, action,
+ *                                     target, tag and represented object), or has an item whose action no class
+ *                                     implements (an item that can never be enabled)
  *   menu-action <selector>            send a menu action, as choosing its menu item does
  *   get-info <chat>                   open the Get Info window for the chat's contact
  *   expect-control-text <title> | <text>  fail unless a label or button in that window shows the text
@@ -169,6 +173,67 @@ static NSArray<NSWindow *> *FDVisibleWindows(void)
 			[windows addObject:window];
 	}
 	return windows;
+}
+
+/// Writes a menu's items, one per line, indented by depth, with their submenus.
+static void FDDescribeMenu(NSMenu *menu, NSUInteger depth, NSMutableString *text)
+{
+	[menu update];
+	NSString *indent = [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0];
+	for (NSMenuItem *item in menu.itemArray) {
+		NSString *title = item.isSeparatorItem ? @"---" : item.title;
+		if (item.isHidden) title = [title stringByAppendingString:@" (hidden)"];
+		if (item.isAlternate) title = [title stringByAppendingString:@" (alternate)"];
+		[text appendFormat:@"%@%@\n", indent, title];
+		if (item.submenu) FDDescribeMenu(item.submenu, depth + 1, text);
+	}
+}
+
+/// Whether any class in the process has an instance method for the selector.
+static BOOL FDAnyClassImplements(SEL selector)
+{
+	static NSMutableDictionary<NSString *, NSNumber *> *known;
+	if (!known) known = [NSMutableDictionary dictionary];
+	NSString *name = NSStringFromSelector(selector);
+	NSNumber *answer = known[name];
+	if (answer) return answer.boolValue;
+	unsigned int count = 0;
+	Class *classes = objc_copyClassList(&count);
+	BOOL found = NO;
+	for (unsigned int i = 0; i < count && !found; i++) {
+		unsigned int methodCount = 0;
+		Method *methods = class_copyMethodList(classes[i], &methodCount);
+		for (unsigned int m = 0; m < methodCount && !found; m++) found = method_getName(methods[m]) == selector;
+		free(methods);
+	}
+	free(classes);
+	known[name] = @(found);
+	return found;
+}
+
+/// Problems with a menu and its submenus: two shown items that look and act the same, and items no one can
+/// act on. Items may share a title when they do different things, as Status's two Custom… items do.
+static void FDCheckMenu(NSMenu *menu, NSString *path, NSMutableArray<NSString *> *problems)
+{
+	[menu update];
+	NSMutableSet<NSString *> *seen = [NSMutableSet set];
+	for (NSMenuItem *item in menu.itemArray) {
+		if (item.isSeparatorItem || item.isHidden) continue;
+		NSString *itemPath = [path stringByAppendingFormat:@"/%@", item.title];
+		// An alternate replaces the item before it while a modifier is held; the two share a place.
+		if (!item.isAlternate) {
+			NSString *key = [NSString stringWithFormat:@"%@|%@|%p|%ld|%@", item.title, NSStringFromSelector(item.action),
+			                 item.target, (long)item.tag, item.representedObject];
+			if ([seen containsObject:key]) [problems addObject:[@"shown twice: " stringByAppendingString:itemPath]];
+			[seen addObject:key];
+		}
+		if (item.submenu) {
+			FDCheckMenu(item.submenu, itemPath, problems);
+		} else if (item.action) {
+			BOOL acts = item.target ? [item.target respondsToSelector:item.action] : FDAnyClassImplements(item.action);
+			if (!acts) [problems addObject:[NSString stringWithFormat:@"nothing implements %@: %@", NSStringFromSelector(item.action), itemPath]];
+		}
+	}
 }
 
 static NSMenuItem *FDMenuItem(NSString *path)
@@ -795,11 +860,14 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		NSMutableString *text = [NSMutableString string];
 		for (NSMenuItem *top in NSApp.mainMenu.itemArray) {
 			[text appendFormat:@"%@\n", top.submenu.title];
-			for (NSMenuItem *item in top.submenu.itemArray) {
-				[text appendFormat:@"  %@\n", item.isSeparatorItem ? @"---" : item.title];
-			}
+			FDDescribeMenu(top.submenu, 1, text);
 		}
 		[text writeToFile:[gOut stringByAppendingPathComponent:argument] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+	} else if ([command isEqualToString:@"check-menus"]) {
+		NSMutableArray<NSString *> *problems = [NSMutableArray array];
+		for (NSMenuItem *top in NSApp.mainMenu.itemArray)
+			if (top.submenu) FDCheckMenu(top.submenu, top.submenu.title, problems);
+		for (NSString *problem in problems) FDFail([@"menu: " stringByAppendingString:problem]);
 	} else if ([command isEqualToString:@"expect-no-notification"]) {
 		for (NSString *n in gNotifications) {
 			if ([n containsString:argument]) FDFail([NSString stringWithFormat:@"unexpected notification: %@", n]);

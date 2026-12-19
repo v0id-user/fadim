@@ -482,6 +482,7 @@ def scenario_channel(ctx) -> list[str]:
         "wait-text #fadim 20 after the nick change",
         "save-text #fadim channel.txt",
         "save-menus menus.txt",
+        "check-menus",
         "menu-action showAboutBox:",
         "wait 1",
         "snapshot about",
