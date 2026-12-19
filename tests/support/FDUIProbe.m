@@ -151,6 +151,7 @@
 - (void)sendMessage:(id)sender;
 - (void)setActiveChat:(id)chat;
 - (void)chatDidBecomeActive:(id)chat;
+- (CGFloat)lastScrollY;
 - (id)openChat:(id)chat;
 - (NSArray *)containedObjects;
 - (NSString *)UID;
@@ -904,16 +905,27 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 	} else if ([command isEqualToString:@"jump-previous-mark"]) {
 		[[[[FDChat(argument) chatContainer] messageViewController] messageDisplayController] jumpToPreviousMark];
 	} else if ([command isEqualToString:@"keep-view"]) {
-		id chat = FDChat(argument);
-		gKeptText = FDViewText(chat);
-		gKeptCount++;
-		[gKeptText writeToFile:[gOut stringByAppendingPathComponent:[NSString stringWithFormat:@"kept-%lu.txt", (unsigned long)gKeptCount]]
-		            atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-		gKeptMarks = FDMarks(chat);
-		gKeptScrollY = [FDJS(chat, @"window.scrollY") doubleValue];
-		gKeptAtBottom = [FDJS(chat, @"String(document.documentElement.scrollHeight - (window.scrollY + window.innerHeight) <= 8)") isEqualToString:@"true"];
-		FDReport([NSString stringWithFormat:@"kept %@: %lu characters, marks at %@, scrolled to %.0f%@", argument,
-		          (unsigned long)gKeptText.length, [gKeptMarks componentsJoinedByString:@","], gKeptScrollY, gKeptAtBottom ? @" (bottom)" : @""]);
+		// The page tells Fadim where it is at most every 50 ms, and that is where it comes back to if its
+		// process ends. The view is kept once Fadim's record has caught up with the page, as it does within
+		// those 50 ms whenever the view stops moving; a record that never catches up fails here.
+		NSString *name = argument;
+		FDPollProblem(5, [NSString stringWithFormat:@"Fadim's record of where %@ is to catch up with the page", name], ^NSString *{
+			id chat = FDChat(name);
+			double live = [FDJS(chat, @"window.scrollY") doubleValue];
+			double recorded = [FDWebView(chat) lastScrollY];
+			if (fabs(live - recorded) > 1) return [NSString stringWithFormat:@"the page is at %.0f, Fadim has %.0f", live, recorded];
+			gKeptText = FDViewText(chat);
+			gKeptCount++;
+			[gKeptText writeToFile:[gOut stringByAppendingPathComponent:[NSString stringWithFormat:@"kept-%lu.txt", (unsigned long)gKeptCount]]
+			            atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+			gKeptMarks = FDMarks(chat);
+			gKeptScrollY = live;
+			gKeptAtBottom = [FDJS(chat, @"String(document.documentElement.scrollHeight - (window.scrollY + window.innerHeight) <= 8)") isEqualToString:@"true"];
+			FDReport([NSString stringWithFormat:@"kept %@: %lu characters, marks at %@, scrolled to %.0f%@", name,
+			          (unsigned long)gKeptText.length, [gKeptMarks componentsJoinedByString:@","], gKeptScrollY, gKeptAtBottom ? @" (bottom)" : @""]);
+			return nil;
+		});
+		return NO;
 	} else if ([command isEqualToString:@"kill-web"]) {
 		id webView = FDWebView(FDChat(argument));
 		pid_t pid = [webView respondsToSelector:@selector(_webProcessIdentifier)]

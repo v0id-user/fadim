@@ -1890,9 +1890,14 @@ def scenario_recovery(ctx) -> list[str]:
     try:
         for i, channel in enumerate(channels):
             ctx.wait_signal(f"joined-{i}", 120)
+            start = other.mark()
             for n in range(1, RECOVERY_LINES + 1):
                 peer.send(f"PRIVMSG {channel} :{'fadimrec: ' if n == 200 else ''}rec {n} end")
                 if n % 50 == 0:
+                    # The server orders lines from two connections as it reads them; the aside follows
+                    # rec n only once the other client has seen rec n.
+                    other.expect(lambda l, c=channel, n=n: re.search(rf" PRIVMSG {re.escape(c)} :(fadimrec: )?rec {n} end$", l),
+                                 f"rec {n} relayed in {channel}", start=start)
                     other.send(f"PRIVMSG {channel} :aside {n // 50} end")
             ctx.wait_signal(f"stream-{i}", 120)
             for n in range(1, 41):
