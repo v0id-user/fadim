@@ -275,7 +275,7 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 						<object class="NSButtonCell" key="NSCell" id="435765670">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Confirm before quitting Adium</string>
+							<string key="NSContents">Confirm before quitting Fadim</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="1066420915"/>
 							<int key="NSButtonFlags">1211912703</int>

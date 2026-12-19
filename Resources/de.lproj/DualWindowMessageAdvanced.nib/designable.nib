@@ -273,7 +273,7 @@
 						<object class="NSButtonCell" key="NSCell" id="920917212">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Fenster ausblenden, wenn Adium im Hintergrund ist</string>
+							<string key="NSContents">Fenster ausblenden, wenn Fadim im Hintergrund ist</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="190303496"/>
 							<int key="NSButtonFlags">1211912703</int>

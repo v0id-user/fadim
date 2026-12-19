@@ -47,7 +47,7 @@
 				<int key="NSWindowBacking">2</int>
 				<string key="NSWindowRect">{{411, 354}, {432, 195}}</string>
 				<int key="NSWTFlags">1886912512</int>
-				<string key="NSWindowTitle">Adium : Login</string>
+				<string key="NSWindowTitle">Fadim : Login</string>
 				<string key="NSWindowClass">NSWindow</string>
 				<object class="NSMutableString" key="NSViewClass">
 					<characters key="NS.bytes">View</characters>

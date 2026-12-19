@@ -799,7 +799,7 @@
 	} else if (menu == mainOptionsMenu && optionsMenuNeedsUpdate) {
 		[menu removeAllItems];
 		
-		[menu addItemWithTitle:[AILocalizedString(@"Adium Preferences", nil) stringByAppendingEllipsis]
+		[menu addItemWithTitle:[AILocalizedString(@"Fadim Preferences", nil) stringByAppendingEllipsis]
 						target:self
 						action:@selector(showPreferenceWindow:)
 				 keyEquivalent:@""];
@@ -816,7 +816,7 @@
 						action:@selector(disableStatusItem:)
 				 keyEquivalent:@""];
 		
-		[menu addItemWithTitle:AILocalizedString(@"Quit Adium", nil)
+		[menu addItemWithTitle:AILocalizedString(@"Quit Fadim", nil)
 						target:NSApp
 						action:@selector(terminate:)
 				 keyEquivalent:@""];

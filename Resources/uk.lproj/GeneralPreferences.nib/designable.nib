@@ -335,7 +335,7 @@
 						<object class="NSTextFieldCell" key="NSCell" id="169795752">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">138412032</int>
-							<string key="NSContents">Дана комбінація клавіш виведе Adium на передній план</string>
+							<string key="NSContents">Дана комбінація клавіш виведе Fadim на передній план</string>
 							<object class="NSFont" key="NSSupport">
 								<string key="NSName">LucidaGrande</string>
 								<double key="NSSize">11</double>

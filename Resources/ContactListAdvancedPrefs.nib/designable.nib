@@ -56,7 +56,7 @@
 						<object class="NSButtonCell" key="NSCell" id="177520006">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">...only while Adium is in the background</string>
+							<string key="NSContents">...only while Fadim is in the background</string>
 							<object class="NSFont" key="NSSupport" id="26">
 								<string key="NSName">LucidaGrande</string>
 								<double key="NSSize">11</double>
@@ -303,7 +303,7 @@
 						<object class="NSButtonCell" key="NSCell" id="832868585">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">While Adium is in the background</string>
+							<string key="NSContents">While Fadim is in the background</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="1020348773"/>
 							<int key="NSButtonFlags">1211912703</int>
@@ -446,7 +446,7 @@
 							<object class="NSButtonCell" id="126870599">
 								<int key="NSCellFlags">67239424</int>
 								<int key="NSCellFlags2">131072</int>
-								<string key="NSContents">When Adium is in the background</string>
+								<string key="NSContents">When Fadim is in the background</string>
 								<reference key="NSSupport" ref="26"/>
 								<reference key="NSControlView" ref="746168249"/>
 								<int key="NSTag">1</int>

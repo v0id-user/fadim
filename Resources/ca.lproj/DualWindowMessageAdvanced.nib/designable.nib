@@ -270,7 +270,7 @@
 						<object class="NSButtonCell" key="NSCell" id="474831822">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Amaga-les mentre Adium estigui en segon pla.</string>
+							<string key="NSContents">Amaga-les mentre Fadim estigui en segon pla.</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="519234459"/>
 							<int key="NSButtonFlags">1211912703</int>

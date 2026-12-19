@@ -48,7 +48,7 @@
 
 #import "AIMessageViewController.h"
 
-#define ERROR_MESSAGE_WINDOW_TITLE		AILocalizedString(@"Adium : Error","Error message window title")
+#define ERROR_MESSAGE_WINDOW_TITLE		AILocalizedString(@"Fadim : Error","Error message window title")
 #define LABEL_ENTRY_SPACING				4.0f
 #define DISPLAY_IMAGE_ON_RIGHT			NO
 

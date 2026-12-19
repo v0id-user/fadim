@@ -110,8 +110,9 @@ static AIWebKitDelegate *AISharedWebKitDelegate;
     NSInteger actionKey = [[actionInformation objectForKey: WebActionNavigationTypeKey] integerValue];
     if (actionKey == WebNavigationTypeOther) {
 		[listener use];
-	} else if ([[[((NSString *)LSCopyDefaultHandlerForURLScheme((CFStringRef)request.URL.scheme)) autorelease] lowercaseString] isEqualToString:@"com.adiumx.adiumx"]) {
-		// We're the default for this URL, let's open it ourself.
+	} else if ([request.URL.scheme caseInsensitiveCompare:@"irc"] == NSOrderedSame ||
+	           [request.URL.scheme caseInsensitiveCompare:@"ircs"] == NSOrderedSame) {
+		// IRC links in a chat belong to Fadim, even when another app is the system's IRC handler.
 		[[NSNotificationCenter defaultCenter] postNotificationName:@"AIURLHandleNotification" object:request.URL.absoluteString];
 		
 		[listener ignore];

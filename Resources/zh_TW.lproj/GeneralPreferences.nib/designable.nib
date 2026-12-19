@@ -211,7 +211,7 @@
 						<object class="NSButtonCell" key="NSCell" id="96418576">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">0</int>
-							<string key="NSContents">在選單列顯示 Adium 狀態</string>
+							<string key="NSContents">在選單列顯示 Fadim 狀態</string>
 							<reference key="NSSupport" ref="679211629"/>
 							<reference key="NSControlView" ref="968411985"/>
 							<int key="NSButtonFlags">1211912703</int>
@@ -314,7 +314,7 @@
 						<object class="NSTextFieldCell" key="NSCell" id="169795752">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">4194304</int>
-							<string key="NSContents">按下此按鍵組合時，Adium 將會移至最前</string>
+							<string key="NSContents">按下此按鍵組合時，Fadim 將會移至最前</string>
 							<object class="NSFont" key="NSSupport">
 								<string key="NSName">LucidaGrande</string>
 								<double key="NSSize">11</double>

@@ -243,7 +243,6 @@ static NSString	*prefsCategory;
 	
 	[[AIContactObserverManager sharedManager] delayListObjectNotifications];
 	[[NSNotificationCenter defaultCenter] postNotificationName:AIApplicationDidFinishLoadingNotification object:nil];
-	[[NSDistributedNotificationCenter defaultCenter]  postNotificationName:AIApplicationDidFinishLoadingNotification object:nil];
 	[[AIContactObserverManager sharedManager] endListObjectNotificationsDelay];
 
 	[pool release];
@@ -293,7 +292,7 @@ static NSString	*prefsCategory;
 		[self.interfaceController displayQuestion:AILocalizedString(@"Confirm Quit", nil)
 									withDescription:[questionToAsk stringByAppendingFormat:@"%@%@",
 														([questionToAsk length] > 0 ? @"\n" : @""),
-														AILocalizedString(@"Are you sure you want to quit Adium?",@"Quit Confirmation")]
+														AILocalizedString(@"Are you sure you want to quit Fadim?",@"Quit Confirmation")]
 									withWindowTitle:nil
 									  defaultButton:AILocalizedString(@"Quit", nil)
 									alternateButton:AILocalizedString(@"Cancel", nil)
@@ -621,7 +620,7 @@ static NSString	*prefsCategory;
 					[[filename lastPathComponent] stringByDeletingPathExtension]];
 				
 				if (requiresRestart) {
-					alertMsg = [alertMsg stringByAppendingString:AILocalizedString(@" Please restart Adium.",nil)];
+					alertMsg = [alertMsg stringByAppendingString:AILocalizedString(@" Please restart Fadim.",nil)];
 				}
 				
 				success = YES;
@@ -870,28 +869,16 @@ static NSString	*prefsCategory;
 	static NSString *cachesPath = nil;
 
 	if (!cachesPath) {
-		NSString		*generalAdiumCachesPath;
-		NSFileManager	*defaultManager = NSFileManager.defaultManager;
+		// ~/Library/Caches/Fadim/<user>. It holds the log search index, so only its owner may read it.
+		NSString *caches = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject];
+		NSString *fadimCaches = [caches stringByAppendingPathComponent:@"Fadim"];
+		NSDictionary *privateFolder = @{NSFilePosixPermissions: @0700};
+		NSFileManager *defaultManager = NSFileManager.defaultManager;
 
-		generalAdiumCachesPath = [[[NSHomeDirectory() stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Caches"] stringByAppendingPathComponent:@"Adium"];
-		cachesPath = [[generalAdiumCachesPath stringByAppendingPathComponent:self.loginController.currentUser] retain];
-
-		//Ensure our cache path exists
-		if ([defaultManager createDirectoryAtPath:cachesPath withIntermediateDirectories:YES attributes:nil error:NULL]) {
-			//If we have to make directories, try to move old cache files into the new directory
-			BOOL			isDir;
-
-			for (NSString *filename in [defaultManager contentsOfDirectoryAtPath:generalAdiumCachesPath error:NULL]) {
-				NSString	*fullPath = [generalAdiumCachesPath stringByAppendingPathComponent:filename];
-				
-				if (([defaultManager fileExistsAtPath:fullPath isDirectory:&isDir]) &&
-				   (!isDir)) {
-					[defaultManager moveItemAtPath:fullPath
-									  toPath:[cachesPath stringByAppendingPathComponent:filename]
-									 error:NULL];
-				}
-			}
-		}
+		cachesPath = [[fadimCaches stringByAppendingPathComponent:self.loginController.currentUser] retain];
+		[defaultManager createDirectoryAtPath:cachesPath withIntermediateDirectories:YES attributes:privateFolder error:NULL];
+		[defaultManager setAttributes:privateFolder ofItemAtPath:fadimCaches error:NULL];
+		[defaultManager setAttributes:privateFolder ofItemAtPath:cachesPath error:NULL];
 	}
 	
 	return cachesPath;

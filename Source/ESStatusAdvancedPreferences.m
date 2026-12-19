@@ -45,7 +45,7 @@
 - (void)viewDidLoad
 {
 	[label_statusWindow setLocalizedString:AILocalizedString(@"Away Status Window", nil)];
-	[checkBox_statusWindowHideInBackground setLocalizedString:AILocalizedString(@"Hide the status window when Adium is not active", nil)];
+	[checkBox_statusWindowHideInBackground setLocalizedString:AILocalizedString(@"Hide the status window when Fadim is not active", nil)];
 	[checkBox_statusWindowAlwaysOnTop setLocalizedString:AILocalizedString(@"Show the status window above other windows", nil)];
 
 	// The pane's nib still carries the iTunes status format editor; Fadim has no iTunes status.

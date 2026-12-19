@@ -230,7 +230,7 @@
 						<object class="NSButtonCell" key="NSCell" id="96418576">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">0</int>
-							<string key="NSContents">Mostra l'estat de l'Adium a la barra de menús</string>
+							<string key="NSContents">Mostra l'estat de l'Fadim a la barra de menús</string>
 							<reference key="NSSupport" ref="679211629"/>
 							<reference key="NSControlView" ref="968411985"/>
 							<int key="NSButtonFlags">1211912703</int>
@@ -768,7 +768,7 @@ cGxhA</string>
 						<object class="NSButtonCell" key="NSCell" id="538262951">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">0</int>
-							<string key="NSContents">Torna a mostrar les converses de l'última sessió en obrir l'Adium</string>
+							<string key="NSContents">Torna a mostrar les converses de l'última sessió en obrir l'Fadim</string>
 							<reference key="NSSupport" ref="679211629"/>
 							<reference key="NSControlView" ref="223591434"/>
 							<int key="NSButtonFlags">1211912703</int>

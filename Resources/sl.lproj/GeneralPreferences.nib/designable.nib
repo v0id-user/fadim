@@ -323,7 +323,7 @@
 						<object class="NSTextFieldCell" key="NSCell" id="169795752">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">138412032</int>
-							<string key="NSContents">Kombinacija tipk, ki prikliče Adium v ospredje</string>
+							<string key="NSContents">Kombinacija tipk, ki prikliče Fadim v ospredje</string>
 							<object class="NSFont" key="NSSupport">
 								<string key="NSName">LucidaGrande</string>
 								<double key="NSSize">11</double>

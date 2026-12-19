@@ -284,7 +284,7 @@
 						<object class="NSButtonCell" key="NSCell" id="1027446002">
 							<int key="NSCellFlags">-2080244224</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Always set Adium as the default</string>
+							<string key="NSContents">Always set Fadim as the default</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="985468167"/>
 							<int key="NSButtonFlags">1211912703</int>

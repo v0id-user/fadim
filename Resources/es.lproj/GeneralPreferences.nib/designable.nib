@@ -223,7 +223,7 @@
 						<object class="NSButtonCell" key="NSCell" id="96418576">
 							<int key="NSCellFlags">67108864</int>
 							<int key="NSCellFlags2">0</int>
-							<string key="NSContents">Mostrar estado de Adium en la barra de menú</string>
+							<string key="NSContents">Mostrar estado de Fadim en la barra de menú</string>
 							<reference key="NSSupport" ref="679211629"/>
 							<reference key="NSControlView" ref="968411985"/>
 							<int key="NSButtonFlags">1211912448</int>
@@ -332,7 +332,7 @@
 						<object class="NSTextFieldCell" key="NSCell" id="169795752">
 							<int key="NSCellFlags">67108864</int>
 							<int key="NSCellFlags2">138412032</int>
-							<string key="NSContents">Cuando se usen, estas teclas traerán Adium al frente.</string>
+							<string key="NSContents">Cuando se usen, estas teclas traerán Fadim al frente.</string>
 							<object class="NSFont" key="NSSupport">
 								<string key="NSName">LucidaGrande</string>
 								<double key="NSSize">11</double>

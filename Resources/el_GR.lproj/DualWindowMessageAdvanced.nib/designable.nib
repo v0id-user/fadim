@@ -272,7 +272,7 @@
 						<object class="NSButtonCell" key="NSCell" id="259852305">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Απόκρυψη όταν το Adium είναι στο προσκύνιο</string>
+							<string key="NSContents">Απόκρυψη όταν το Fadim είναι στο προσκύνιο</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="52668571"/>
 							<int key="NSButtonFlags">1211912703</int>

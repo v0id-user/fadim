@@ -694,7 +694,7 @@
 		alias = [[[adium.preferenceController preferenceForKey:KEY_ACCOUNT_DISPLAY_NAME
 														   group:GROUP_ACCOUNT_STATUS] attributedString] string];
 		if (!alias || ![alias length]) {
-			alias = @"Adium";
+			alias = @"Fadim";
 		}
 	}
 	
