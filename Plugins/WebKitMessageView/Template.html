@@ -7,7 +7,29 @@
 		// NOTE:
 		// Any percent signs in this file must be escaped!
 		// Use two escape signs (%%) to display it, this is passed through a format call!
-		
+
+		// Message styles were written when WebKit gave document.body the page's scroll position and
+		// height; today the root element has them, and body.scrollHeight leaves out the body's margins.
+		// Styles that scroll themselves (Renkoo, minimal_mod) stop short of the newest message without
+		// this: body answers for the page again.
+		(function() {
+			['scrollTop', 'scrollHeight'].forEach(function(name) {
+				var own = Object.getOwnPropertyDescriptor(Element.prototype, name);
+				if (!own) return;
+				Object.defineProperty(HTMLBodyElement.prototype, name, {
+					configurable: true,
+					get: function() {
+						var root = document.scrollingElement;
+						return (root && root !== this) ? root[name] : own.get.call(this);
+					},
+					set: own.set && function(value) {
+						var root = document.scrollingElement;
+						if (root && root !== this) root[name] = value; else own.set.call(this, value);
+					}
+				});
+			});
+		})();
+
 		function appendHTML(html) {
 			var node = document.getElementById("Chat");
 			var range = document.createRange();
