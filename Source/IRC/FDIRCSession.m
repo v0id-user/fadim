@@ -7,8 +7,10 @@
 #import "FDIRCSession.h"
 #import "FDIRCFormatting.h"
 #import "FDIRCServices.h"
+#import "FDIRCSTS.h"
 
 NSErrorDomain const FDIRCSessionErrorDomain = @"FDIRCSessionErrorDomain";
+NSString *const FDIRCSessionSecurePortKey = @"FDIRCSessionSecurePort";
 
 // Capabilities requested whenever the server offers them. sasl is added only when it will be used.
 static NSArray<NSString *> *FDWantedCapabilities(void)
@@ -802,6 +804,26 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	[self sendImmediately:@"CAP END"];
 }
 
+/// Follows a server's sts advertisement; YES when the connection was closed to reconnect over TLS.
+- (BOOL)handleSTS:(NSString *)value
+{
+	BOOL secure = self.configuration.useTLS;
+	FDIRCSTSAdvertisement *advertisement = [FDIRCSTSAdvertisement advertisementWithValue:value secure:secure];
+	if (!advertisement) return NO;
+	if (!secure) {
+		// Close before anything else is sent: no registration, password or SASL over plaintext.
+		[self closeWithError:[NSError errorWithDomain:FDIRCSessionErrorDomain code:FDIRCSessionErrorSecureConnectionRequired
+		                                     userInfo:@{NSLocalizedDescriptionKey: @"The server requires a secure connection; reconnecting with TLS.",
+		                                                FDIRCSessionSecurePortKey: @(advertisement.port)}]];
+		return YES;
+	}
+	_secureConnectionDuration = @(advertisement.duration);
+	id<FDIRCSessionDelegate> delegate = self.delegate;
+	if ([delegate respondsToSelector:@selector(session:requiresSecureConnectionsFor:)])
+		[delegate session:self requiresSecureConnectionsFor:advertisement.duration];
+	return NO;
+}
+
 - (void)handleCap:(FDIRCMessage *)message
 {
 	NSString *subcommand = [[message paramAtIndex:1] uppercaseString];
@@ -817,6 +839,7 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 			NSString *value = (equals.location == NSNotFound) ? @"" : [item substringFromIndex:equals.location + 1];
 			_availableCaps[name] = value;
 			[added addObject:name];
+			if ([name isEqualToString:@"sts"] && [self handleSTS:value]) return;
 		}
 		if ([subcommand isEqualToString:@"LS"] && !more) {
 			[self finishCapabilityListing];

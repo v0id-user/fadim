@@ -18,6 +18,7 @@
 #import "FDIRCSession.h"
 #import "FDIRCFormatting.h"
 #import "FDIRCServices.h"
+#import "FDIRCSTS.h"
 #import "FDIRCCertificateTrust.h"
 #import "FDIRCClientCertificate.h"
 #import "FDIRCChannelListWindowController.h"
@@ -63,6 +64,11 @@ static const NSUInteger FDLastSeenIDLimit = 1000;
 	BOOL _lastSeenSaveScheduled;
 	NSMutableSet<NSString *> *_closingChannels;
 	NSString *_nextQuitMessage;
+	// A server that requires TLS (sts) moved this account from plaintext to this port, until it says how long.
+	NSString *_secureUpgradeHost;
+	uint16_t _secureUpgradePort;
+	// The connection being made must be secure, so a certificate the system does not trust is refused.
+	BOOL _connectingUnderSTS;
 	AIChat *_replyChat;
 	NSDate *_replyChatDate;
 	NSMutableDictionary<NSString *, NSDate *> *_readMarkers;
@@ -284,6 +290,12 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	configuration.host = self.host;
 	configuration.port = (uint16_t)(self.port > 0 ? self.port : (useTLS ? 6697 : 6667));
 	configuration.useTLS = useTLS;
+	uint16_t securePort = [self requiredSecurePort];
+	_connectingUnderSTS = securePort > 0;
+	if (securePort && !useTLS) {
+		configuration.useTLS = YES;
+		configuration.port = securePort;
+	}
 	configuration.pinnedFingerprints = [NSSet setWithArray:[self preferenceForKey:KEY_IRC_TRUSTED_CERTIFICATES group:GROUP_ACCOUNT_STATUS] ?: @[]];
 	configuration.nickname = self.formattedUID ?: self.UID;
 	configuration.username = [self preferenceForKey:KEY_IRC_USERNAME group:GROUP_ACCOUNT_STATUS] ?: self.defaultUsername;
@@ -301,6 +313,15 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
 	configuration.versionReply = [NSString stringWithFormat:@"Fadim %@ (macOS)", version];
 	return configuration;
+}
+
+/// The TLS port this account's server requires, from its sts policy or a plaintext connection's
+/// advertisement; 0 when it requires none.
+- (uint16_t)requiredSecurePort
+{
+	NSString *host = self.host ?: @"";
+	if (_secureUpgradePort && [_secureUpgradeHost caseInsensitiveCompare:host] == NSOrderedSame) return _secureUpgradePort;
+	return [[FDIRCSTSPolicyStore sharedStore] securePortForHost:host];
 }
 
 /// The certificate chosen for this account, if it is still in a keychain.
@@ -376,12 +397,14 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 			case FDIRCSessionErrorSASLUnavailable:
 			case FDIRCSessionErrorBanned:
 				return AIReconnectNever;
+			case FDIRCSessionErrorSecureConnectionRequired:
+				return AIReconnectImmediately;
 			default:
 				break;
 		}
 	} else if ([_lastErrorDomain isEqualToString:FDIRCConnectionErrorDomain] && _lastErrorCode == FDIRCConnectionErrorUntrustedCertificate) {
-		// The trust prompt is already up; it reconnects if the user trusts the certificate.
-		return AIReconnectNeverNoMessage;
+		// Without sts the trust prompt is already up, and reconnects if the user trusts the certificate.
+		return _connectingUnderSTS ? AIReconnectNever : AIReconnectNeverNoMessage;
 	}
 	return AIReconnectNormally;
 }
@@ -401,10 +424,25 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 {
 }
 
+- (void)session:(FDIRCSession *)session requiresSecureConnectionsFor:(NSTimeInterval)duration
+{
+	if (session != _session) return;
+	[[FDIRCSTSPolicyStore sharedStore] setPolicyForHost:session.configuration.host port:session.configuration.port duration:duration];
+	if (duration <= 0) {
+		_secureUpgradeHost = nil;
+		_secureUpgradePort = 0;
+	}
+}
+
 - (void)session:(FDIRCSession *)session didDisconnectWithError:(NSError *)error
 {
 	if (session != _session) return;
 	FDIRCTrustFailure *trustFailure = session.connection.trustFailure;
+	// A server that requires TLS counts its policy from when the last connection to it closed.
+	NSNumber *secureDuration = session.secureConnectionDuration;
+	if (secureDuration.doubleValue > 0) {
+		[[FDIRCSTSPolicyStore sharedStore] setPolicyForHost:session.configuration.host port:session.configuration.port duration:secureDuration.doubleValue];
+	}
 	_session.delegate = nil;
 	_session = nil;
 	[self saveLastSeen];
@@ -418,8 +456,18 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 		                                ? AILocalizedString(@"The server did not accept the client certificate. Add its fingerprint to your account on the network (for example with NickServ CERT ADD).", nil)
 		                                : error.localizedDescription];
 
+		if ([error.domain isEqualToString:FDIRCSessionErrorDomain] && error.code == FDIRCSessionErrorSecureConnectionRequired) {
+			_secureUpgradeHost = session.configuration.host;
+			_secureUpgradePort = [error.userInfo[FDIRCSessionSecurePortKey] unsignedShortValue];
+		}
 		if (trustFailure && [error.domain isEqualToString:FDIRCConnectionErrorDomain] && error.code == FDIRCConnectionErrorUntrustedCertificate) {
-			[self askToTrust:trustFailure];
+			if (_connectingUnderSTS) {
+				// The server requires a secure connection: no way around a certificate that is not trusted.
+				[self setLastDisconnectionError:[NSString stringWithFormat:AILocalizedString(@"%@ requires a secure connection, and its certificate is not trusted: %@", nil),
+				                                 session.configuration.host, trustFailure.reason]];
+			} else {
+				[self askToTrust:trustFailure];
+			}
 		}
 	}
 	AILogWithSignature(@"%@ disconnected: %@", self, error);

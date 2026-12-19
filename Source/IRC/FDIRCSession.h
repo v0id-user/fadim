@@ -19,7 +19,13 @@ typedef NS_ENUM(NSInteger, FDIRCSessionErrorCode) {
 	FDIRCSessionErrorPingTimedOut,
 	FDIRCSessionErrorServerError,
 	FDIRCSessionErrorBanned,
+	/// The server requires TLS (sts) and the connection was plaintext; reconnect over TLS to the port in
+	/// the error's FDIRCSessionSecurePortKey.
+	FDIRCSessionErrorSecureConnectionRequired,
 };
+
+/// In a FDIRCSessionErrorSecureConnectionRequired error: the TLS port, an NSNumber.
+extern NSString *const FDIRCSessionSecurePortKey;
 
 typedef NS_ENUM(NSInteger, FDIRCAuthenticationMode) {
 	/// SASL PLAIN when the server offers it, otherwise the password is sent with PASS.
@@ -170,6 +176,8 @@ typedef NS_ENUM(NSInteger, FDIRCEventType) {
 - (nullable NSSet<NSString *> *)session:(FDIRCSession *)session lastSeenMessageIDsForConversation:(NSString *)conversation;
 /// Every line in and out, with passwords removed, for the debug log.
 - (void)session:(FDIRCSession *)session logLine:(NSString *)line outgoing:(BOOL)outgoing;
+/// A TLS connection's server said every connection to it must use TLS for this many seconds (0: no longer).
+- (void)session:(FDIRCSession *)session requiresSecureConnectionsFor:(NSTimeInterval)duration;
 @end
 
 @interface FDIRCSession : NSObject <FDIRCConnectionDelegate>
@@ -182,6 +190,8 @@ typedef NS_ENUM(NSInteger, FDIRCEventType) {
 @property (nonatomic, readonly, nullable) FDIRCConnection *connection;
 
 @property (nonatomic, readonly) BOOL connected;
+/// What this TLS connection's server last said about requiring TLS (sts), in seconds; nil if nothing.
+@property (nonatomic, readonly, nullable) NSNumber *secureConnectionDuration;
 @property (nonatomic, readonly) BOOL registered;
 @property (nonatomic, readonly) NSString *nickname;
 @property (nonatomic, readonly, nullable) NSString *serverName;

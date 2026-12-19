@@ -15,6 +15,7 @@
 @property (nonatomic) NSMutableDictionary<NSString *, NSSet<NSString *> *> *lastSeenIDs;
 // Move last-seen forward for each delivered message, as ESIRCAccount does.
 @property (nonatomic) BOOL updatesLastSeen;
+@property (nonatomic) NSMutableArray<NSNumber *> *secureDurations;
 @end
 
 /// Stands in for the socket: every line the session writes lands in the recorder, unredacted.
@@ -39,6 +40,7 @@
 		_messages = [NSMutableArray array];
 		_lastSeen = [NSMutableDictionary dictionary];
 		_lastSeenIDs = [NSMutableDictionary dictionary];
+		_secureDurations = [NSMutableArray array];
 	}
 	return self;
 }
@@ -52,6 +54,7 @@
 }
 - (void)session:(FDIRCSession *)session didReceiveEvent:(FDIRCEvent *)event { [self.events addObject:event]; }
 - (void)session:(FDIRCSession *)session logLine:(NSString *)line outgoing:(BOOL)outgoing { if (outgoing) [self.logged addObject:line]; }
+- (void)session:(FDIRCSession *)session requiresSecureConnectionsFor:(NSTimeInterval)duration { [self.secureDurations addObject:@(duration)]; }
 - (NSDate *)session:(FDIRCSession *)session lastSeenDateForConversation:(NSString *)conversation { return self.lastSeen[conversation.lowercaseString]; }
 - (NSSet<NSString *> *)session:(FDIRCSession *)session lastSeenMessageIDsForConversation:(NSString *)conversation { return self.lastSeenIDs[conversation.lowercaseString]; }
 - (FDIRCEvent *)lastEventOfType:(FDIRCEventType)type
@@ -561,6 +564,60 @@ FD_TEST(joinFailureIsReportedForTheChannel)
 	FDIRCEvent *event = [recorder lastEventOfType:FDIRCEventError];
 	FDExpectEqualObjects(event.channel, @"#secret");
 	FDExpect(event.flag);
+}
+
+FD_TEST(plaintextConnectionToAServerRequiringTLSClosesBeforeRegistering)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *configuration) {
+		configuration.useTLS = NO;
+		configuration.password = @"hunter2";
+	});
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":irc.example.net CAP * LS * :multi-prefix sasl=PLAIN"];
+	[session handleLine:@":irc.example.net CAP * LS :sts=port=6697,duration=300 server-time"];
+	FDExpectEqualObjects(recorder.sent, (@[@"CAP LS 302"]));
+	FDExpect(recorder.disconnected);
+	FDExpectEqualObjects(recorder.disconnectError.domain, FDIRCSessionErrorDomain);
+	FDExpectEqual(recorder.disconnectError.code, FDIRCSessionErrorSecureConnectionRequired);
+	FDExpectEqualObjects(recorder.disconnectError.userInfo[FDIRCSessionSecurePortKey], @6697);
+	FDExpectEqual(recorder.secureDurations.count, 0);
+}
+
+FD_TEST(plaintextAdvertisementWithoutAPortIsIgnored)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *configuration) {
+		configuration.useTLS = NO;
+	});
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":irc.example.net CAP * LS :sts=duration=300 server-time"];
+	FDExpect(!recorder.disconnected);
+	FDExpect([recorder.sent containsObject:@"NICK me"]);
+	FDExpect(![[recorder.sent componentsJoinedByString:@" "] containsString:@"sts"]);
+}
+
+FD_TEST(secureConnectionReportsHowLongTLSIsRequired)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *configuration) {
+		configuration.useTLS = YES;
+		configuration.port = 6697;
+	});
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":irc.example.net CAP * LS :cap-notify sts=port=6697,duration=2592000,preload"];
+	FDExpect(!recorder.disconnected);
+	FDExpectEqualObjects(recorder.secureDurations, (@[@2592000]));
+	FDExpectEqualObjects(session.secureConnectionDuration, @2592000);
+	// sts is never requested.
+	FDExpect(![[recorder.sent componentsJoinedByString:@" "] containsString:@"sts"]);
+	[session handleLine:@":irc.example.net CAP me ACK :cap-notify"];
+	[session handleLine:@":irc.example.net 001 me :Welcome"];
+	// A new advertisement, here ending the policy, is reported too; a DEL is ignored.
+	[session handleLine:@":irc.example.net CAP me NEW :sts=duration=0"];
+	[session handleLine:@":irc.example.net CAP me DEL :sts"];
+	FDExpectEqualObjects(recorder.secureDurations, (@[@2592000, @0]));
+	FDExpectEqualObjects(session.secureConnectionDuration, @0);
 }
 
 FD_TEST(savedContactsAreWatchedOnceTheServerSaysItHasMonitor)
