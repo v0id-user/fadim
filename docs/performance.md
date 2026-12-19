@@ -55,30 +55,55 @@ With the legacy `WebView`, which drew inside Fadim, the same measurement gave
 
 ## A busy channel
 
-The `busy` scenario fills a channel with 300 members and then sends a burst of
-1,000 messages, waiting for the server's PONG after every 100 so that ergo never
-holds more than 100 for Fadim. Ranges over four runs on the release build of
-commit 7569228 (the app's code is the same since 1616850), with the legacy
-`WebView`'s run beside them:
+The `busy` scenario fills a channel with 300 members, then ten of them talk at
+once, 20 lines a second each: 1,000 lines over about 5 s, the pace of a very busy
+real channel. The test checks that every line shows once, in each sender's order.
+Ranges over three runs on the release build of commit b26f5a0:
 
-| | WKWebView: Fadim | WKWebView: WebContent | Legacy WebView |
-| --- | --- | --- | --- |
-| 1,000 messages sent | over 1.3 to 1.9 s | | at once |
-| Last message on screen | 0.2 to 0.5 s after it was sent | | 1.1 to 1.2 s after the first was sent |
-| Footprint before joining | 49.9 to 50.1 MB | not started | 47.6 MB |
-| With 300 members | 125.7 to 126.2 MB | not started | 140.5 MB |
-| Right after the burst | 77.7 to 79.9 MB | 60.2 to 86.7 MB | 184.1 MB |
-| Once settled | 76.3 to 78.4 MB | 37.9 to 54.8 MB | 115.0 MB |
-| CPU used for the whole run (Fadim) | 0.99 to 1.08 s | not measured | 0.98 s |
+| | Fadim | WebContent |
+| --- | --- | --- |
+| 1,000 lines sent | over 5.3 s | |
+| Every line on screen | 0.2 s after the last was sent | |
+| Footprint before joining | 49.7 to 50.0 MB | not started |
+| With 300 members | 125.8 to 130.2 MB | 0 to 4.9 MB (starting) |
+| Right after the lines | 75.8 to 75.9 MB | 80.0 to 82.5 MB |
+| Once settled | 72.1 to 73.5 MB | 53.7 to 57.5 MB |
+| CPU used for the whole run | 1.66 to 1.76 s | not measured |
 
-Once settled, Fadim and its WebContent process use 114.5 to 131.8 MB together,
-against 115.0 MB for the legacy view. The legacy run sent its burst at once, so
-its times are not directly comparable.
+Once settled, Fadim and its WebContent process use 126.0 to 129.6 MB together.
+
+Before commit b26f5a0 the scenario sent one sender's 1,000 lines as fast as the
+server took them. In that workload, over four runs of commit 7569228, the last
+line was on screen 0.2 to 0.5 s after it was sent and the two processes settled
+at 114.5 to 131.8 MB together; the legacy `WebView`, which drew inside Fadim,
+settled at 115.0 MB.
+
+## A flood of lines
+
+The `flood` scenario measures Fadim's own reading, apart from any server's
+limits: a minimal server written into the test, which waits for a slow client
+instead of dropping it, writes 10,000 lines of 434 bytes (4.34 MB) to one channel
+as fast as Fadim takes them. Three runs on the release build of commit b26f5a0:
+
+| | Fadim | WebContent |
+| --- | --- | --- |
+| Time the server waited for Fadim to take all lines | under 0.01 s | |
+| Every line on screen | 12.5 to 12.9 s after the first (777 to 801 lines a second) | |
+| Footprint after joining | 124.8 to 124.9 MB | not started |
+| With 10,000 lines on screen | 175.5 to 188.2 MB | 314.3 to 329.4 MB |
+| Once settled | 179.0 to 191.6 MB | 314.7 to 334.9 MB |
+| CPU used for the whole run | 6.03 to 6.21 s | not measured |
+
+Fadim's reader takes the lines as fast as the server writes them; the time goes
+into building and drawing the messages. No real server sends one client
+anywhere near 800 lines a second.
 
 ## Not measured
 
 - Scrolling smoothness (frame rate). The `busy` scenario only checks that the
   view stays where the reader scrolled.
+- The WebContent process's memory grows with every message the view holds: a
+  view with 10,000 long lines uses over 300 MB.
 - Channels larger than 300 members, and several networks at once.
 - Adium's own start-up and memory: the tests never launch Adium.
 - Energy use.
@@ -90,7 +115,7 @@ make clean
 make release
 make CONFIG=Release build/Release/tests/FDUIProbe.dylib
 FADIM_ERGO=/path/to/ergo tests/integration/run.sh build/Release/Fadim.app \
-    build/Release/tests/FDUIProbe.dylib build/perf perf busy
+    build/Release/tests/FDUIProbe.dylib build/perf perf busy flood
 ```
 
 `perf` is not part of `make irc-test`; it runs only when named, and takes about

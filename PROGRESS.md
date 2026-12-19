@@ -20,28 +20,25 @@ make irc-test        # needs ergo and soju; see tests/README.md
 Open work, in the order it is being done. Each item is closed only with evidence
 in the tables below.
 
-1. `busy` checks that every message is shown, in order per sender, with realistic
-   paced traffic from many senders; a separate high-throughput test (`flood`)
-   measures how fast Fadim consumes lines when no server queue can drop it; `stall`
-   checks every message too.
-2. Message view recovery after its WebContent process exits: messages, order,
-   scroll position, marks, topic and style come back without the chat log.
-3. The Edit menu shows Start Dictation twice and Emoji & Symbols three times.
-4. Reconnection: server disconnects, temporary failures, backoff, rejoin, SASL after
+1. Message view recovery after its WebContent process exits: messages, order,
+   scroll position, marks, topic and style come back without the chat log. The
+   view holds a bounded number of messages, so its memory stops growing.
+2. The Edit menu shows Start Dictation twice and Emoji & Symbols three times.
+3. Reconnection: server disconnects, temporary failures, backoff, rejoin, SASL after
    reconnect, no duplicate connections or messages, several networks at once with
    independent failures, simulated sleep/wake and network path changes.
-5. IRC features through the app: nick completion, channel list, autojoin, connect
+4. IRC features through the app: nick completion, channel list, autojoin, connect
    commands, join/part/quit visibility, MONITOR, WHO, NickServ and ChanServ,
    SASL EXTERNAL with a client certificate chosen in the account settings, STS.
-6. Bouncers with real servers: soju and ZNC (buffer playback, `znc.in/playback`,
+5. Bouncers with real servers: soju and ZNC (buffer playback, `znc.in/playback`,
    reconnects, several clients and networks).
-7. Log search through the app: indexing, results, Arabic, several accounts,
+6. Log search through the app: indexing, results, Arabic, several accounts,
    retention, a missing or corrupt index, no secrets in logs or the index.
-8. A Fadim application icon in the classic Mac OS X style.
-9. An explicit, non-destructive import from an Adium profile.
-10. Measurements: scrolling frame rate, rendering latency, long runs, thousands of
-    members, repeated connections and windows.
-11. Quality pass (dead code, warnings, leaks) and documentation; the final CI run.
+7. A Fadim application icon in the classic Mac OS X style.
+8. An explicit, non-destructive import from an Adium profile.
+9. Measurements: scrolling frame rate, rendering latency, long runs, thousands of
+   members, repeated connections and windows.
+10. Quality pass (dead code, warnings, leaks) and documentation; the final CI run.
 
 ## Requirements
 
@@ -135,7 +132,7 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 | Requirement | Status | Evidence |
 | --- | --- | --- |
 | Follows new messages at the bottom; never scrolls while you read | Done | commit d8d7f51; `busy` |
-| Bursts, ordering, grouping | Done | `busy`: the last of 1,000 messages is on screen 0.2 to 0.5 s after it was sent (release, four runs); commit a6adbce |
+| Bursts, ordering, grouping | Done | `busy`: ten senders at 20 lines a second each; all 1,000 lines show once, in each sender's order, 0.2 s after the last was sent (release, three runs). `flood`: 10,000 lines from a server that cannot drop Fadim all show, once and in order, at 777 to 801 lines a second. `stall` checks all 3,000 of its lines. Commits a6adbce, b26f5a0 |
 | A slow screen never gets Fadim dropped | Done | `stall`: the main thread stops for 8 s during 1.2 MB of messages at about 8 MB/s; 15 of 15 runs pass. With the reader on the main thread (before ad6eac8) the server drops Fadim ("SendQ exceeded") every time, as it once did on CI. One later CI run of `busy` (242663b) lost the end of its burst to "SendQ exceeded" too, but there the test was at fault: it sent 1,000 lines without a break, and with ergo on one CPU a client that only reads is dropped the same way (6 of 10 trials). `busy` now waits for a PONG every 100 lines and passes 10 of 10 runs with ergo on one CPU (commit 86fd8c3) |
 | Dedupe | Done | `bouncer`; unit `replayedMessagesWithTheSameTimeAllShow`, and `replayKeepsMessagesThatShareTheLastSeenMillisecond` for messages sharing the last-seen millisecond across a reconnect |
 | Unicode, Arabic and bidirectional text | Done | `channel` sends Arabic; unit `FDBidiTests`; a snapshot shows it right-aligned |
