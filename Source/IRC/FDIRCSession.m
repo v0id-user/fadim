@@ -295,6 +295,9 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 {
 	_quitting = YES;
 	if (self.connected) {
+		// Lines still waiting for the flood limit go out first: they were typed before the quit.
+		for (NSString *line in _sendQueue) [self sendImmediately:line];
+		[_sendQueue removeAllObjects];
 		[self sendImmediately:[FDIRCMessage messageWithCommand:@"QUIT" params:@[message ?: @"Fadim"]].line];
 		// Give the QUIT a moment to leave before the socket closes.
 		__weak FDIRCSession *weakSelf = self;

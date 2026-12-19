@@ -454,6 +454,21 @@ FD_TEST(pingIsAnsweredImmediately)
 	FDExpectEqualObjects(recorder.sent.lastObject, @"PONG token123");
 }
 
+FD_TEST(queuedLinesAreSentBeforeQuit)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, ^(FDIRCSessionConfiguration *c) { c.floodBurst = 5; c.floodInterval = 60; });
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":irc.example.net 001 me :Welcome"];
+	[recorder.sent removeAllObjects];
+	for (int i = 0; i < 12; i++) [session sendMessage:[NSString stringWithFormat:@"line %d", i] to:@"#c" action:NO notice:NO];
+	FDExpect(recorder.sent.count < 12);
+	[session disconnectWithMessage:@"bye"];
+	FDExpectEqual(recorder.sent.count, (NSUInteger)13);
+	FDExpectEqualObjects(recorder.sent[11], @"PRIVMSG #c :line 11");
+	FDExpectEqualObjects(recorder.sent.lastObject, @"QUIT bye");
+}
+
 FD_TEST(passwordsNeverReachTheLog)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];
