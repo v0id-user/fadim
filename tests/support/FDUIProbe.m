@@ -538,6 +538,27 @@ static BOOL FDHasParticipant(id chat, NSString *nick)
 	return NO;
 }
 
+/// The chat's member list, as its window shows it.
+static NSOutlineView *FDMemberList(id chat)
+{
+	id controller = [[chat chatContainer] messageViewController];
+	@try {
+		return [controller valueForKey:@"userListView"];
+	} @catch (NSException *exception) {
+		return nil;
+	}
+}
+
+/// A sorted list of numbers as "median=… p95=… max=…", with the count.
+static NSString *FDSpread(NSArray<NSNumber *> *values, NSString *unit)
+{
+	if (!values.count) return @"count=0";
+	NSArray<NSNumber *> *sorted = [values sortedArrayUsingSelector:@selector(compare:)];
+	double (^at)(double) = ^double(double share) { return sorted[MIN(sorted.count - 1, (NSUInteger)(share * sorted.count))].doubleValue; };
+	return [NSString stringWithFormat:@"count=%lu median=%.2f%@ p95=%.2f%@ max=%.2f%@", (unsigned long)sorted.count,
+	        at(0.5), unit, at(0.95), unit, sorted.lastObject.doubleValue, unit];
+}
+
 static id FDParticipant(id chat, NSString *nick)
 {
 	for (id contact in [chat containedObjects]) {
@@ -1048,6 +1069,61 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		NSString *name = w[0], *nick = w[2];
 		FDPoll([w[1] doubleValue], [NSString stringWithFormat:@"%@ in %@", nick, name], ^BOOL{ return FDHasParticipant(FDChat(name), nick); });
 		return NO;
+	} else if ([command isEqualToString:@"wait-members"]) {
+		// wait-members <chat> <timeout> <count>: the chat has that many members, and its member list
+		// shows them all. Reports how long that took from this line.
+		NSArray *w = FDWords(argument, 2);
+		NSString *name = w[0];
+		NSInteger wanted = [w[2] integerValue];
+		CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+		FDPollProblem([w[1] doubleValue], [NSString stringWithFormat:@"%ld members in %@", (long)wanted, name], ^NSString *{
+			id chat = FDChat(name);
+			NSInteger members = (NSInteger)[[chat containedObjects] count], rows = FDMemberList(chat).numberOfRows;
+			if (members == wanted && rows == wanted) {
+				FDReport([NSString stringWithFormat:@"members %@ %ld after %.2fs", name, (long)wanted, CFAbsoluteTimeGetCurrent() - start]);
+				return nil;
+			}
+			return [NSString stringWithFormat:@"%ld members, %ld rows", (long)members, (long)rows];
+		});
+		return NO;
+	} else if ([command isEqualToString:@"scroll-members"]) {
+		// Scrolls the member list from top to bottom a quarter page at a time, as a scroll gesture
+		// does, drawing after each step; reports the milliseconds each step took on the main thread.
+		NSOutlineView *list = FDMemberList(FDChat(argument));
+		NSScrollView *scroll = list.enclosingScrollView;
+		if (!scroll) {
+			FDFail([@"no member list for " stringByAppendingString:argument]);
+			return YES;
+		}
+		NSClipView *clip = scroll.contentView;
+		CGFloat page = NSHeight(clip.bounds), end = NSHeight(list.frame) - page;
+		NSMutableArray<NSNumber *> *steps = [NSMutableArray array];
+		for (CGFloat y = 0; y <= end; y += MAX(page / 4, 1)) {
+			CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+			[clip scrollToPoint:NSMakePoint(0, y)];
+			[scroll reflectScrolledClipView:clip];
+			[scroll.window displayIfNeeded];
+			[steps addObject:@((CFAbsoluteTimeGetCurrent() - t0) * 1000)];
+		}
+		FDReport([NSString stringWithFormat:@"scroll-members %@ rows=%ld %@", argument, (long)list.numberOfRows, FDSpread(steps, @"ms")]);
+	} else if ([command isEqualToString:@"close-chat"]) {
+		id chat = FDChat(argument);
+		// As the close button of its tab does.
+		if (chat) ((void (*)(id, SEL, id))objc_msgSend)([adium interfaceController], NSSelectorFromString(@"closeChat:"), chat);
+		else FDFail([@"no chat " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"raise"] || [command isEqualToString:@"lower"]) {
+		// For a measurement that needs the window drawn: an app may not bring itself in front of the
+		// one in use, and an occluded window is not drawn and gets no animation frames. raise floats
+		// the chat's window above other apps' windows; lower puts it back.
+		NSWindow *window = [FDWebView(FDChat(argument)) window];
+		BOOL raise = [command isEqualToString:@"raise"];
+		window.level = raise ? NSFloatingWindowLevel : NSNormalWindowLevel;
+		if (raise) [window orderFrontRegardless];
+	} else if ([command isEqualToString:@"window-state"]) {
+		// Whether the chat's window can be seen, which timers and animation frames in its view need.
+		NSWindow *window = [FDWebView(FDChat(argument)) window];
+		FDReport([NSString stringWithFormat:@"window-state %@ visible=%d occluded=%d key=%d active=%d", argument, window.isVisible,
+		          !(window.occlusionState & NSWindowOcclusionStateVisible), window.isKeyWindow, NSApp.isActive]);
 	} else if ([command isEqualToString:@"expect-no-participant"]) {
 		NSArray *w = FDWords(argument, 1);
 		if (FDHasParticipant(FDChat(w[0]), w[1])) FDFail([NSString stringWithFormat:@"%@ still lists %@", w[0], w[1]]);
@@ -1083,8 +1159,15 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			struct rusage_info_v2 info;
 			if (proc_pid_rusage(pid.intValue, RUSAGE_INFO_V2, (rusage_info_t *)&info) == 0) webFootprint += info.ri_phys_footprint;
 		}
-		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs web=%.1fMB webprocs=%lu", argument, footprint / 1048576.0, cpu,
-		          webFootprint / 1048576.0, (unsigned long)webPIDs.count]);
+		// Open files and threads, which a leak would grow.
+		int fdBytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
+		struct proc_fdinfo *fdList = fdBytes > 0 ? malloc((size_t)fdBytes) : NULL;
+		int fds = fdList ? proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fdList, fdBytes) / (int)PROC_PIDLISTFD_SIZE : -1;
+		free(fdList);
+		struct proc_taskinfo task;
+		int threads = proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &task, sizeof task) == sizeof task ? task.pti_threadnum : -1;
+		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs web=%.1fMB webprocs=%lu fds=%d threads=%d", argument, footprint / 1048576.0, cpu,
+		          webFootprint / 1048576.0, (unsigned long)webPIDs.count, fds, threads]);
 	} else if ([command isEqualToString:@"block-main"]) {
 		[NSThread sleepForTimeInterval:argument.doubleValue];
 	} else if ([command isEqualToString:@"startup"]) {

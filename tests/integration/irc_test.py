@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import datetime
 import hashlib
+import itertools
 import json
 import os
 import platform
@@ -209,9 +210,11 @@ class Blaster:
     """A server for one client that registers Fadim, lets it join one channel, and then writes
     lines as fast as Fadim reads them. It keeps no send queue of its own, so unlike a real
     server it cannot drop a client that falls behind; it waits. That isolates how fast Fadim
-    consumes lines from what any server does under load."""
+    consumes lines from what any server does under load. members maps a channel to how many
+    other members (m0000, m0001, …) its NAMES reply lists, for channels of thousands."""
 
-    def __init__(self, work: Path):
+    def __init__(self, work: Path, members: dict[str, int] | None = None):
+        self.members = members or {}
         self.dir = work / "blaster"
         self.dir.mkdir(parents=True)
         self.port = free_port()
@@ -257,7 +260,9 @@ class Blaster:
                 elif command == "JOIN" and args:
                     channel = args[0]
                     self._send(f":{nick}!u@127.0.0.1 JOIN {channel}")
-                    self._send(f":blast.test 353 {nick} = {channel} :{nick} blaster")
+                    names = [nick, "blaster"] + [f"m{i:04d}" for i in range(self.members.get(channel, 0))]
+                    for first in range(0, len(names), 60):
+                        self._send(f":blast.test 353 {nick} = {channel} :{' '.join(names[first:first + 60])}")
                     self._send(f":blast.test 366 {nick} {channel} :End of /NAMES list.")
                     self.joined.set()
                 elif command == "WHO" and args:
@@ -269,6 +274,12 @@ class Blaster:
                                   f"005 {nick} CHANTYPES=# PREFIX=(ov)@+ NETWORK=Blast :are supported",
                                   f"422 {nick} :MOTD File is missing"):
                         self._send(f":blast.test {reply}")
+
+    def send(self, line: str) -> float:
+        """Writes one line; returns the time the socket took its last byte."""
+        with self.lock:
+            self.conn.sendall(line.encode() + b"\r\n")
+            return time.time()
 
     def blast(self, lines: list[str]) -> float:
         """Writes the lines and returns the seconds until the last byte was taken by the socket."""
@@ -1830,6 +1841,292 @@ def scenario_flood(ctx) -> list[str]:
                 print(f"  flood ({run}): {line}")
     return failures
 
+def spread(values: list[float]) -> str:
+    """median, 95th percentile and largest of a list of numbers, as a report reads them."""
+    if not values:
+        return "none"
+    ordered = sorted(values)
+    pick = lambda share: ordered[min(len(ordered) - 1, int(share * len(ordered)))]
+    return f"median {pick(0.5):.1f}, p95 {pick(0.95):.1f}, max {ordered[-1]:.1f}"
+
+
+def probe_values(output: str, prefix: str) -> list[str]:
+    """What a probe "js" line reported for prefix ("js #chan"), in order."""
+    return [line.split(" = ", 1)[1] for line in output.splitlines() if line.startswith(prefix + " = ")]
+
+
+# Records, in the page, when each "lat N end" line enters the document and when the frame after it
+# has been drawn; both by the same clock the test driver uses.
+LATENCY_PAGE = ("(function(){window.__fdLat={};new MutationObserver(function(ms){var now=Date.now();"
+                "ms.forEach(function(m){m.addedNodes.forEach(function(n){var t=n.textContent||'',r=/lat (\\d+) end/g,x;"
+                "while((x=r.exec(t))){var k=x[1];if(!(k in window.__fdLat)){var e=window.__fdLat[k]={added:now};"
+                "requestAnimationFrame(function(){requestAnimationFrame(function(){e.painted=Date.now();});});}}});});})"
+                ".observe(document.body,{childList:true,subtree:true});return 'ok';})()")
+# Scrolls the view from the newest line up, 40 points a frame for up to 4 s, and records how long
+# each frame took. A page that cannot be seen (a locked screen, a covered window) gets no frames,
+# so it says so instead.
+SCROLL_PAGE = ("(function(){var s=window.__fdScroll={frames:[],done:false};"
+               "if(document.hidden){s.hidden=true;s.done=true;return 'hidden';}"
+               "window.scrollTo(0,document.body.scrollHeight);"
+               "var start=0,last=0;function step(now){s.frames.push(now-last);last=now;window.scrollBy(0,-40);"
+               "if(now-start<4000&&window.scrollY>0)requestAnimationFrame(step);else s.done=true;}"
+               "requestAnimationFrame(function(t){start=last=t;requestAnimationFrame(step);});return 'ok';})()")
+
+
+def scenario_load(ctx) -> list[str]:
+    """Fadim under load, measured apart from any server: a channel of 3,000 members, then 1,000
+    joins, parts, nick changes and quits at once, then 2,000 messages from 20 of the members as fast
+    as Fadim takes them; the member list must end with exactly the right people and every message
+    must show once, in each sender's order. Then how long a single line takes from the socket to the
+    page and to the screen, and how smoothly the view scrolls through 5,000 lines. On a real
+    server, 20 connects and disconnects (never two connections at once) and three rounds of
+    opening and closing 30 chat tabs, with memory, open files and threads after each, so a leak
+    shows. The timings are reported, not checked: they depend on the machine."""
+    failures: list[str] = []
+    blaster = Blaster(ctx.work / "load", members={"#big": 3000})
+    ctx.servers.append(blaster)
+    everyone = 3000 + 2
+    after_churn = everyone + 300 - 300 - 200
+    senders = [f"m{i:04d}" for i in range(700, 720)]
+    app = ctx.app(probe_script(
+        f"irc-account fadimload 127.0.0.1 {blaster.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "stats connected",
+        "irc-join #big",
+        f"wait-members #big 120 {everyone}",
+        "stats members",
+        "signal big",
+        f"wait-members #big 120 {after_churn}",
+        "wait-participant #big 10 n0299",
+        "wait-participant #big 10 r0499",
+        "expect-no-participant #big m0000",
+        "expect-no-participant #big m0300",
+        "expect-no-participant #big m0699",
+        "stats churned",
+        "signal churned",
+        f"wait-text #big 300 {senders[-1]} line 100 end",
+        "signal burst-shown",
+        "save-text #big big.txt",
+        "stats burst",
+        # Drawing and animation frames need a window nothing covers.
+        "raise #big",
+        "wait 1",
+        "window-state #big",
+        "scroll-members #big",
+        "irc-join #lat",
+        "wait-participant #lat 20 blaster",
+        "select-tab #lat",
+        "wait 1",
+        "window-state #lat",
+        f"js #lat {LATENCY_PAGE}",
+        "signal lat-ready",
+        # Every line must arrive; the frame after the last is given a moment.
+        "wait-js #lat 120 Object.keys(window.__fdLat).length>=40",
+        "wait 1",
+        "js #lat JSON.stringify(window.__fdLat)",
+        "irc-join #scroll",
+        "wait-participant #scroll 20 blaster",
+        "select-tab #scroll",
+        "signal scroll-ready",
+        "wait-text #scroll 300 scroll 5000 end",
+        "stats scroll-filled",
+        "window-state #scroll",
+        f"js #scroll {SCROLL_PAGE}",
+        "wait-js #scroll 60 window.__fdScroll.done",
+        "js #scroll JSON.stringify(window.__fdScroll.frames)",
+        "lower #scroll",
+        "stats end",
+        "irc-disconnect",
+        "wait-offline 10",
+        debug_log=False,
+    ), limit=900, name="app-load")
+    sent: dict[str, float] = {}
+    try:
+        ctx.wait_signal("big", 180)
+        churn = [[f":n{i:04d}!u@127.0.0.1 JOIN #big" for i in range(300)],
+                 [f":m{i:04d}!u@127.0.0.1 PART #big :bye" for i in range(300)],
+                 [f":m{i:04d}!u@127.0.0.1 NICK r{i:04d}" for i in range(300, 500)],
+                 [f":m{i:04d}!u@127.0.0.1 QUIT :gone" for i in range(500, 700)]]
+        mixed = [line for group in itertools.zip_longest(*churn) for line in group if line]
+        start = time.time()
+        blaster.blast(mixed)
+        ctx.wait_signal("churned", 180)
+        print(f"  load: {len(mixed)} joins, parts, nick changes and quits in a channel of {everyone}: member list right "
+              f"{time.time() - start:.1f}s after they were sent")
+        burst = [f":{s}!u@127.0.0.1 PRIVMSG #big :{s} line {n} end {'y' * 80}" for n in range(1, 101) for s in senders]
+        start = time.time()
+        waited = blaster.blast(burst)
+        ctx.wait_signal("burst-shown", 320)
+        shown = time.time() - start
+        print(f"  load: {len(burst)} messages from {len(senders)} of the members; the server waited {waited:.2f}s for "
+              f"Fadim to take them; all on screen {shown:.1f}s after the first ({len(burst) / shown:.0f} lines/s)")
+        ctx.wait_signal("lat-ready", 120)
+        for n in range(1, 41):
+            sent[str(n)] = blaster.send(f":blaster!b@127.0.0.1 PRIVMSG #lat :lat {n} end") * 1000
+            time.sleep(0.25)
+        ctx.wait_signal("scroll-ready", 120)
+        blaster.blast([f":blaster!b@127.0.0.1 PRIVMSG #scroll :scroll {n} end {'z' * 150}" for n in range(1, 5001)])
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    if status != 0:
+        failures.append(f"load: app probe exited {status}")
+    text_file = ctx.out / "app-load" / "big.txt"
+    failures += sequence_failures(text_file.read_text(encoding="utf-8") if text_file.exists() else "",
+                                  r"(m07\d\d) line (\d+) end", {s: 100 for s in senders})
+    # A covered window is not drawn and gets few animation frames, so what needs drawing is
+    # reported only from a window that could be seen.
+    seen_windows = {line.split()[1]: "occluded=0" in line and "visible=1" in line
+                    for line in output.splitlines() if line.startswith("window-state ")}
+    for line in output.splitlines():
+        if line.startswith(("members ", "window-state ", "stats ")):
+            print(f"  load: {line}")
+        elif line.startswith("scroll-members "):
+            print(f"  load: {line}" if seen_windows.get("#big") else "  load: member list scrolling not measured: its window was covered")
+    latencies = probe_values(output, "js #lat")
+    if latencies and latencies[-1].startswith("{"):
+        seen = json.loads(latencies[-1])
+        added = [seen[k]["added"] - sent[k] for k in sent if k in seen]
+        painted = [seen[k]["painted"] - sent[k] for k in sent if k in seen and "painted" in seen[k]]
+        print(f"  load: one line from the socket to the page, ms: {spread(added)}; to the next frame drawn: "
+              + (spread(painted) if seen_windows.get("#lat") else "not measured, the window was covered"))
+    frames = probe_values(output, "js #scroll")
+    if frames and frames[-1].startswith("[") and not seen_windows.get("#scroll"):
+        print("  load: scrolling not measured: the window was covered")
+    elif frames and frames[-1].startswith("["):
+        times = json.loads(frames[-1])[1:]
+        if times:
+            print(f"  load: scrolling 5,000 lines: {len(times)} frames, {len(times) / (sum(times) / 1000):.0f} frames/s; "
+                  f"frame times ms {spread(times)}; {sum(1 for t in times if t > 25)} frames over 25 ms")
+
+    # Repeated connections and tabs, on a real server behind a relay that counts connections.
+    ergo = ctx.ergo()
+    relay = FaultProxy(ctx.work, "relay", ergo.port)
+    ctx.servers.append(relay)
+    peer = ctx.peer("peer", ergo.port)
+    peer.send("JOIN #r1")
+    peer.expect(lambda l: " 366 peer #r1 " in l, "NAMES end")
+    cycles, rounds, tabs = 20, 3, 30
+    steps: list[str] = []
+    for n in range(1, cycles + 1):
+        steps += ["irc-connect", "wait-online 20", "irc-join #r1", "wait-participant #r1 20 peer", "wait 1",
+                  "irc-disconnect", "wait-offline 10"]
+        if n in (1, 10, cycles):
+            steps.append(f"stats cycle-{n}")
+    steps += ["irc-connect", "wait-online 20", "wait 3", "stats tabs-before"]
+    for r in range(1, rounds + 1):
+        steps += [f"irc-query q{r}{i:02d}" for i in range(tabs)] + ["wait 3", f"stats tabs-open-{r}"]
+        steps += [f"close-chat q{r}{i:02d}" for i in range(tabs)] + ["wait 5", f"stats tabs-closed-{r}"]
+    steps += ["irc-disconnect", "wait-offline 10"]
+    app = ctx.app(probe_script(
+        f"irc-account fadimrepeat 127.0.0.1 {relay.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        *steps,
+        debug_log=False,
+    ), limit=600, name="app-repeat")
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    if status != 0:
+        failures.append(f"repeat: app probe exited {status}")
+    if len(relay.opened) != cycles + 1:
+        failures.append(f"{len(relay.opened)} connections for {cycles + 1} connects")
+    if relay.most_open != 1:
+        failures.append(f"{relay.most_open} connections were open at once")
+    stats = {}
+    for line in output.splitlines():
+        if line.startswith("stats "):
+            print(f"  load: {line}")
+            fields = dict(part.split("=") for part in line.split()[2:])
+            stats[line.split()[1]] = fields
+    if "cycle-1" in stats and f"cycle-{cycles}" in stats:
+        grew = int(stats[f"cycle-{cycles}"]["fds"]) - int(stats["cycle-1"]["fds"])
+        if grew > 10:
+            failures.append(f"open files grew by {grew} over {cycles - 1} connects")
+    if "tabs-before" in stats and f"tabs-closed-{rounds}" in stats:
+        before, closed = stats["tabs-before"], stats[f"tabs-closed-{rounds}"]
+        if closed["webprocs"] != before["webprocs"]:
+            failures.append(f"{closed['webprocs']} message views are left after closing every tab, {before['webprocs']} before")
+        grew = int(closed["fds"]) - int(before["fds"])
+        if grew > 10:
+            failures.append(f"open files grew by {grew} over {rounds} rounds of {tabs} tabs")
+    return failures
+
+
+def scenario_endurance(ctx) -> list[str]:
+    """A long quiet spell, then long steady traffic: connected to two channels, idle for
+    FADIM_ENDURANCE_MINUTES (10 by default), then two members each talk in their channel at four
+    lines a second for as long. CPU and memory are read every minute; every line must show once
+    and in order. Not part of the default run."""
+    minutes = int(os.environ.get("FADIM_ENDURANCE_MINUTES", "10"))
+    ergo = ctx.ergo()
+    talkers = [ctx.peer("talkone", ergo.port), ctx.peer("talktwo", ergo.port)]
+    for peer, channel in zip(talkers, ("#e1", "#e2")):
+        peer.send(f"JOIN {channel}")
+        peer.expect(lambda l, c=channel, p=peer: f" 366 {p.nick} {c} " in l, "NAMES end")
+    rate, each = 4, minutes * 60 * 4
+    app = ctx.app(probe_script(
+        f"irc-account fadimlong 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #e1",
+        "irc-join #e2",
+        "wait-participant #e1 20 talkone",
+        "wait-participant #e2 20 talktwo",
+        "wait 10",
+        "stats idle-0",
+        *[step for m in range(1, minutes + 1) for step in ("wait 60", f"stats idle-{m}")],
+        "signal talk",
+        *[step for m in range(1, minutes + 1) for step in ("wait 60", f"stats busy-{m}")],
+        f"wait-text #e1 120 talkone line {each} end",
+        f"wait-text #e2 120 talktwo line {each} end",
+        "save-text #e1 e1.txt",
+        "save-text #e2 e2.txt",
+        "stats end",
+        "irc-disconnect",
+        "wait-offline 10",
+        debug_log=False,
+    ), limit=minutes * 120 + 400)
+
+    def talk(peer: Peer, channel: str) -> None:
+        start = time.time()
+        for n in range(1, each + 1):
+            peer.send(f"PRIVMSG {channel} :{peer.nick} line {n} end")
+            time.sleep(max(0.0, start + n / rate - time.time()))
+
+    failures: list[str] = []
+    try:
+        ctx.wait_signal("talk", minutes * 60 + 120)
+        threads = [threading.Thread(target=talk, args=(peer, channel)) for peer, channel in zip(talkers, ("#e1", "#e2"))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    if status != 0:
+        failures.append(f"app probe exited {status}")
+    for channel, peer in (("e1", talkers[0]), ("e2", talkers[1])):
+        path = ctx.out / "app" / f"{channel}.txt"
+        failures += sequence_failures(path.read_text(encoding="utf-8") if path.exists() else "",
+                                      rf"({peer.nick}) line (\d+) end", {peer.nick: each})
+    samples = []
+    for line in output.splitlines():
+        if line.startswith("stats "):
+            fields = dict(part.split("=") for part in line.split()[2:])
+            samples.append((line.split()[1], float(fields["cpu"].rstrip("s")), float(fields["footprint"].rstrip("MB")),
+                            float(fields["web"].rstrip("MB")), fields["fds"], fields["threads"]))
+    for (name, cpu, footprint, web, fds, threads), previous in zip(samples[1:], samples):
+        share = (cpu - previous[1]) / 60 * 100 if name != "end" else None
+        print(f"  endurance: {name}: " + (f"{share:.2f}% of one core, " if share is not None else "")
+              + f"Fadim {footprint:.1f} MB, WebContent {web:.1f} MB, {fds} files, {threads} threads")
+    return failures
+
 
 def scenario_perf(ctx) -> list[str]:
     """Start-up time, then memory and CPU while connected to one quiet channel. Not part of the default
@@ -3066,10 +3363,12 @@ SCENARIOS = {
     "logs": (scenario_logs, ["ergo"]),
     "icon": (scenario_icon, ["ergo"]),
     "adium-import": (scenario_adium_import, ["ergo"]),
+    "load": (scenario_load, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
     "perf": (scenario_perf, ["ergo"]),
+    "endurance": (scenario_endurance, ["ergo"]),
 }
 
 
