@@ -3214,7 +3214,8 @@ def scenario_logs(ctx) -> list[str]:
     """Searching transcripts through the transcript viewer's own search field, across two accounts on
     one server: English and Arabic words, a 5,000-message history, a channel transcript opened from
     the results, a message received while logging was off, and a transcript the retention setting
-    removed. Each search must list each matching transcript once and nothing else. Fadim is then
+    removed; some words typed a letter at a time, as a fast typist starts a search per letter. Each
+    search must list each matching transcript once and nothing else. Fadim is then
     launched again with its search index corrupted, and again with it deleted: both times the index
     is rebuilt and the same searches give the same results."""
     ergo = ctx.ergo()
@@ -3240,6 +3241,10 @@ def scenario_logs(ctx) -> list[str]:
         "log-search 60 coffee.txt قهوة",
         "log-search 60 ghost.txt ghostword",
         "log-search 60 old.txt oldtoken",
+        # Typed a letter at a time, each letter starting a search that ends the one before.
+        "log-type-search 60 typed-arabic.txt الجميل",
+        "log-type-search 60 typed-zebra.txt zebracorn",
+        "log-type-search 60 typed-needle.txt needleword",
     ]
     first = ctx.app(probe_script(
         "app-pref Logging Keep Logs Days=@int:30",
@@ -3302,6 +3307,7 @@ def scenario_logs(ctx) -> list[str]:
         "zebra.txt": ["#fadimlog", "talker"], "zebra-again.txt": ["#fadimlog", "talker"],
         "arabic-one.txt": ["#fadimlog"], "arabic-two.txt": ["talker"], "needle.txt": ["#big"],
         "coffee.txt": ["#big"], "ghost.txt": [], "old.txt": [],
+        "typed-arabic.txt": ["#fadimlog"], "typed-zebra.txt": ["#fadimlog", "talker"], "typed-needle.txt": ["#big"],
     }
 
     def check(folder: Path, launch: str, files: dict[str, list[str]]) -> None:

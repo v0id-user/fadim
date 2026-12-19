@@ -115,6 +115,8 @@
  *   log-search <s> <file> <text>      type the text into the open transcript viewer's search field, wait until
  *                                     its search and any indexing are done, and write each result row ("To |
  *                                     From | Date") to <out>/<file>; the report gives the count and the seconds
+ *   log-type-search <s> <file> <text> the same, typing the text one letter at a time, the field starting a
+ *                                     search after each letter as it does for a fast typist
  *   log-open <s> <text>               select the result row with the text in a cell, as a click does, and
  *                                     wait until the transcript shows
  *   expect-log-content <text>         fail unless the shown transcript contains the text
@@ -1377,16 +1379,24 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		if (!icon) { FDFail([@"there is no icon for " stringByAppendingString:w[0]]); return YES; }
 		NSData *png = [FDIconBitmap(icon, 256, NO) representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 		[png writeToFile:[gOut stringByAppendingPathComponent:w[1]] atomically:YES];
-	} else if ([command isEqualToString:@"log-search"]) {
+	} else if ([command isEqualToString:@"log-search"] || [command isEqualToString:@"log-type-search"]) {
 		NSArray *w = FDWords(argument, 2);
 		NSWindowController *viewer = FDLogViewer();
 		if (!viewer) { FDFail(@"the transcript viewer is not open"); return YES; }
 		NSSearchField *field = [viewer valueForKey:@"searchField_logs"];
 		NSTextField *progress = [viewer valueForKey:@"textField_progress"];
 		NSString *text = w[2];
-		field.stringValue = text;
 		CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
-		[NSApp sendAction:field.action to:field.target from:field];
+		if ([command isEqualToString:@"log-type-search"]) {
+			[text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
+			                      usingBlock:^(NSString *letter, NSRange range, NSRange enclosing, BOOL *stop) {
+				field.stringValue = [text substringToIndex:NSMaxRange(range)];
+				[NSApp sendAction:field.action to:field.target from:field];
+			}];
+		} else {
+			field.stringValue = text;
+			[NSApp sendAction:field.action to:field.target from:field];
+		}
 		NSString *done = [NSString stringWithFormat:@"Search for '%@' complete", text];
 		NSString *file = w[1];
 		FDPollProblem([w[0] doubleValue], [NSString stringWithFormat:@"the search for %@ to finish", text], ^NSString *{
@@ -1423,6 +1433,8 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			}
 		}
 		if (found < 0) { FDFail([@"no transcript result shows " stringByAppendingString:w[1]]); return YES; }
+		// Selecting the row already selected shows nothing new, so start from no selection.
+		[table deselectAll:nil];
 		content.string = @"";
 		[table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)found] byExtendingSelection:NO];
 		// The viewer shows "Loading..." while it renders the transcript on another thread.

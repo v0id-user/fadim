@@ -69,6 +69,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
 - `/list` opens the channel list window; `/who` replies show in the chat
 - Transcript search finds logs written before the index existed and rebuilds a
   damaged index
+- A transcript search typed a letter at a time no longer ends with no results:
+  an older search, ending late, cancelled the newest one
 - Choosing a dock icon no longer writes into the application bundle, which
   broke its code signature
 - A channel's member list is updated once for all the lines read from the

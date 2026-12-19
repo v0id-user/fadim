@@ -1273,18 +1273,16 @@ NSInteger compareRectLocation(id obj1, id obj2, void *context)
 //Abort any active searches
 - (void)stopSearching
 {
+	//Increase the active search ID under the lock, so a search thread that takes it next sees it is stale.
 	[currentSearchLock lock];
 	if (currentSearch) {
 		SKSearchCancel(currentSearch);
 		CFRelease(currentSearch); currentSearch = nil;
 	}
+	activeSearchID++;
 	[currentSearchLock unlock];
 	
 	[refreshResultsTimer invalidate]; [refreshResultsTimer release]; refreshResultsTimer = nil;
-
-	//Increase the active search ID so any existing searches stop, and then
-	//wait for any active searches to finish and release the lock
-	activeSearchID++;
 }
 
 //Set the active search mode (Does not invoke a search)
@@ -1579,12 +1577,6 @@ NSArray *pathComponentsForDocument(SKDocumentRef inDocument)
 		return;
 	}
 	
-	[currentSearchLock lock];
-	if (currentSearch) {
-		SKSearchCancel(currentSearch);
-		CFRelease(currentSearch); currentSearch = NULL;
-	}
-	
 	NSMutableString *wildcardedSearchString = [NSMutableString string];
 	for (NSString *searchComponent in [searchString componentsSeparatedByString:@" "]) {
 		if ([searchComponent rangeOfString:@"*"].location == NSNotFound) {
@@ -1594,18 +1586,31 @@ NSArray *pathComponentsForDocument(SKDocumentRef inDocument)
 			[wildcardedSearchString appendFormat:@"%@ ", searchComponent];
 	}
 	
-	thisSearch = SKSearchCreate(logSearchIndex,
-								(CFStringRef)wildcardedSearchString,
-								kSKSearchOptionDefault);
-	currentSearch = (thisSearch ? (SKSearchRef)CFRetain(thisSearch) : NULL);
-	[currentSearchLock unlock];
-	
+	//A search sees the index as it was last flushed, so flush before creating it.
 	AILogWithSignature(@"Calling flush");
 	SKIndexFlush(logSearchIndex);
 	AILogWithSignature(@"Done flushing. Now we can search.");
 	
-	//Retrieve matches as long as more are pending
-    while (more && currentSearch) {
+	//Each keystroke starts a search on a thread of its own, so an older search can still be running here.
+	//Only the newest creates a SearchKit search: an older one arriving late would cancel it. currentSearch
+	//is that newest search, for stopSearching to cancel; this thread uses its own.
+	[currentSearchLock lock];
+	if (searchID == activeSearchID) {
+		if (currentSearch) {
+			SKSearchCancel(currentSearch);
+			CFRelease(currentSearch); currentSearch = NULL;
+		}
+		thisSearch = SKSearchCreate(logSearchIndex,
+									(CFStringRef)wildcardedSearchString,
+									kSKSearchOptionDefault);
+		currentSearch = (thisSearch ? (SKSearchRef)CFRetain(thisSearch) : NULL);
+	} else {
+		thisSearch = NULL;
+	}
+	[currentSearchLock unlock];
+	
+	//Retrieve matches as long as more are pending and no newer search has started
+    while (more && thisSearch && (searchID == activeSearchID)) {
 #define BATCH_NUMBER 100
         SKDocumentID	foundDocIDs[BATCH_NUMBER];
         float			foundScores[BATCH_NUMBER];
@@ -1719,9 +1724,9 @@ NSArray *pathComponentsForDocument(SKDocumentRef inDocument)
 		}
     }
 	
-	//Ensure current search isn't released in two places simultaneously
+	//Release currentSearch only if it is still this thread's: a newer search's would end it with no results.
 	[currentSearchLock lock];
-	if (currentSearch) {
+	if (currentSearch && currentSearch == thisSearch) {
 		CFRelease(currentSearch);
 		currentSearch = NULL;
 	}
