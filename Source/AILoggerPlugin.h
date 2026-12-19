@@ -23,8 +23,11 @@
 #define KEY_LOGGER_CERTAIN_ACCOUNTS		@"LogCertainAccounts"
 #define KEY_LOGGER_ENABLE               @"Enable Logging"
 #define KEY_LOGGER_OBJECT_DISABLE       @"Disable Object Logging"
+// Days to keep chat logs; 0 or absent keeps them forever.
+#define KEY_LOGGER_KEEP_DAYS            @"Keep Logs Days"
 
 #define PREF_KEYPATH_LOGGER_ENABLE    PREF_GROUP_LOGGING @"." KEY_LOGGER_ENABLE
+#define PREF_KEYPATH_LOGGER_KEEP_DAYS PREF_GROUP_LOGGING @"." KEY_LOGGER_KEEP_DAYS
 
 #define XML_LOGGING_NAMESPACE         @"http://purl.org/net/ulf/ns/0.4-02"
 
@@ -60,6 +63,8 @@
 	BOOL                 isIndexing;
 	SInt64               logsToIndex;
 	SInt64               logsIndexed;
+
+	NSTimer             *logRetentionTimer;
 }
 @property(assign,readonly) BOOL                 indexIsFlushing;
 @property(assign,readonly) BOOL                 isIndexing;

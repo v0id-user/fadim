@@ -33,6 +33,7 @@
 #import <AIUtilities/AIMenuAdditions.h>
 #import <AIUtilities/AIPopUpButtonAdditions.h>
 #import "AILogByAccountWindowController.h"
+#import "AILoggerPlugin.h"
 
 #define	PREF_GROUP_DUAL_WINDOW_INTERFACE	@"Dual Window Interface"
 #define KEY_TABBAR_POSITION					@"Tab Bar Position"
@@ -42,6 +43,9 @@
 - (NSMenu *)sendKeysMenu;
 - (NSMenu *)tabPositionMenu;
 - (void)sheetDidEnd:(NSWindow *)sheet returnCode:(NSInteger)returnCode contextInfo:(void *)contextInfo;
+- (void)removeUpdateControls;
+- (void)replaceSecureChatLoggingWithLogRetention;
+- (IBAction)changeLogRetention:(id)sender;
 @end
 
 @implementation ESGeneralPreferences
@@ -84,10 +88,8 @@
 	[checkBox_arrangeByGroup setState:[[adium.preferenceController preferenceForKey:KEY_GROUP_CHATS_BY_GROUP
 																				group:PREF_GROUP_INTERFACE] boolValue]];
 	
-	// Update Checking
-	[checkBox_updatesAutomatic setState:[[NSUserDefaults standardUserDefaults] boolForKey:@"SUEnableAutomaticChecks"]];
-	[checkBox_updatesProfileInfo setState:[[NSUserDefaults standardUserDefaults] boolForKey:@"SUSendProfileInfo"]];
-	[checkBox_updatesIncludeBetas setState:[[NSUserDefaults standardUserDefaults] boolForKey:@"AIAlwaysUpdateToBetas"]];
+	[self removeUpdateControls];
+	[self replaceSecureChatLoggingWithLogRetention];
 
 	//Chat Cycling
 	[popUp_tabKeys setMenu:[self tabChangeKeysMenu]];
@@ -165,27 +167,113 @@
 		[adium.preferenceController setPreference:[NSNumber numberWithInt:sendOnReturn]
 											 forKey:SEND_ON_RETURN
                                               group:PREF_GROUP_GENERAL];
-	} else if (sender == checkBox_updatesAutomatic) {
-		[[NSUserDefaults standardUserDefaults] setBool:[sender state] forKey:@"SUEnableAutomaticChecks"];
-		[self configureControlDimming];
-	} else if (sender == checkBox_updatesProfileInfo) {
-		[[NSUserDefaults standardUserDefaults] setBool:[sender state] forKey:@"SUSendProfileInfo"];
-	} else if (sender == checkBox_updatesIncludeBetas) {
-		[[NSUserDefaults standardUserDefaults] setBool:[sender state] forKey:@"AIAlwaysUpdateToBetas"];
 	}
+}
+
+/*!
+ * @brief Hide the nib's update checkboxes and close the gap they leave
+ *
+ * Fadim has no updater. The checkboxes and their "Updates:" label stay in the view, hidden, because
+ * the nib's outlets do not retain them.
+ */
+- (void)removeUpdateControls
+{
+	NSView *pane = [checkBox_updatesAutomatic superview];
+	NSArray *updateControls = [NSArray arrayWithObjects:checkBox_updatesAutomatic, checkBox_updatesProfileInfo, checkBox_updatesIncludeBetas, nil];
+	CGFloat top = NSMaxY([checkBox_updatesAutomatic frame]), bottom = top;
+	for (NSView *control in updateControls) bottom = MIN(bottom, NSMinY([control frame]));
+
+	NSMutableArray *hidden = [NSMutableArray arrayWithArray:updateControls];
+	for (NSView *subview in [pane subviews]) {
+		// The "Updates:" label sits left of the first checkbox, on the same line.
+		if ([subview isKindOfClass:[NSTextField class]] &&
+			fabs(NSMidY([subview frame]) - NSMidY([checkBox_updatesAutomatic frame])) < 4 &&
+			NSMaxX([subview frame]) <= NSMinX([checkBox_updatesAutomatic frame]) + 4) {
+			[hidden addObject:subview];
+		}
+	}
+	for (NSView *subview in hidden) [subview setHidden:YES];
+
+	CGFloat lowestAbove = CGFLOAT_MAX;
+	for (NSView *subview in [pane subviews]) {
+		if (![subview isHidden] && NSMinY([subview frame]) >= top) lowestAbove = MIN(lowestAbove, NSMinY([subview frame]));
+	}
+	if (lowestAbove == CGFLOAT_MAX) return;
+
+	CGFloat shift = lowestAbove - bottom;
+	for (NSView *subview in [pane subviews]) {
+		if (NSMinY([subview frame]) >= top) [subview setFrameOrigin:NSMakePoint(NSMinX([subview frame]), NSMinY([subview frame]) - shift)];
+	}
+	NSSize size = [pane frame].size;
+	size.height -= shift;
+	[pane setFrameSize:size];
+}
+
+/*!
+ * @brief Put the log retention menu where the nib has Adium's "Log OTR-secured chats" checkbox
+ */
+- (void)replaceSecureChatLoggingWithLogRetention
+{
+	NSButton *secureChats = nil;
+	for (NSView *subview in [[checkBox_messagesInTabs superview] subviews]) {
+		NSString *keyPath = [[subview infoForBinding:NSValueBinding] objectForKey:NSObservedKeyPathKey];
+		if ([subview isKindOfClass:[NSButton class]] && [keyPath hasSuffix:KEY_LOGGER_SECURE_CHATS]) secureChats = (NSButton *)subview;
+	}
+	if (!secureChats) return;
+	[secureChats setHidden:YES];
+
+	NSRect row = [secureChats frame];
+	NSTextField *label = [[[NSTextField alloc] initWithFrame:NSZeroRect] autorelease];
+	[label setStringValue:AILocalizedString(@"Keep logs:", "Label before the menu that chooses how long chat logs are kept")];
+	[label setEditable:NO];
+	[label setBordered:NO];
+	[label setDrawsBackground:NO];
+	[label setFont:[secureChats font]];
+	[label sizeToFit];
+	[label setFrameOrigin:NSMakePoint(NSMinX(row) + 1, NSMidY(row) - NSHeight([label frame]) / 2)];
+
+	NSPopUpButton *menu = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(NSMaxX([label frame]) + 6, NSMidY(row) - 13, 150, 26) pullsDown:NO] autorelease];
+	[menu setFont:[secureChats font]];
+	NSArray *choices = [NSArray arrayWithObjects:
+						[NSArray arrayWithObjects:AILocalizedString(@"Forever", "Keep logs: forever"), [NSNumber numberWithInt:0], nil],
+						[NSArray arrayWithObjects:AILocalizedString(@"For a year", "Keep logs: for a year"), [NSNumber numberWithInt:365], nil],
+						[NSArray arrayWithObjects:AILocalizedString(@"For six months", "Keep logs: for six months"), [NSNumber numberWithInt:183], nil],
+						[NSArray arrayWithObjects:AILocalizedString(@"For three months", "Keep logs: for three months"), [NSNumber numberWithInt:92], nil],
+						[NSArray arrayWithObjects:AILocalizedString(@"For a month", "Keep logs: for a month"), [NSNumber numberWithInt:31], nil],
+						[NSArray arrayWithObjects:AILocalizedString(@"For a week", "Keep logs: for a week"), [NSNumber numberWithInt:7], nil],
+						nil];
+	for (NSArray *choice in choices) {
+		[menu addItemWithTitle:[choice objectAtIndex:0]];
+		[[menu lastItem] setTag:[[choice objectAtIndex:1] integerValue]];
+	}
+	NSInteger days = [[adium.preferenceController preferenceForKey:KEY_LOGGER_KEEP_DAYS group:PREF_GROUP_LOGGING] integerValue];
+	if (![menu selectItemWithTag:days]) [menu selectItemWithTag:0];
+	[menu setTarget:self];
+	[menu setAction:@selector(changeLogRetention:)];
+	[menu setToolTip:AILocalizedString(@"Older logs are deleted from your Mac. They cannot be recovered.", nil)];
+
+	NSDictionary *enabled = [secureChats infoForBinding:NSEnabledBinding];
+	if (enabled) {
+		[menu bind:NSEnabledBinding toObject:[enabled objectForKey:NSObservedObjectKey]
+	   withKeyPath:[enabled objectForKey:NSObservedKeyPathKey] options:[enabled objectForKey:NSOptionsKey]];
+	}
+
+	[[secureChats superview] addSubview:label];
+	[[secureChats superview] addSubview:menu];
+}
+
+- (IBAction)changeLogRetention:(id)sender
+{
+	NSInteger days = [[sender selectedItem] tag];
+	[adium.preferenceController setPreference:(days > 0 ? [NSNumber numberWithInteger:days] : nil)
+									   forKey:KEY_LOGGER_KEEP_DAYS
+										group:PREF_GROUP_LOGGING];
 }
 
 //Dim controls as needed
 - (void)configureControlDimming
 {
 	[checkBox_arrangeByGroup setEnabled:[checkBox_messagesInTabs state]];
-	[checkBox_updatesProfileInfo setEnabled:[checkBox_updatesAutomatic state]];
-#ifdef BETA_RELEASE
-	[checkBox_updatesIncludeBetas setEnabled:NO];
-	[checkBox_updatesIncludeBetas setState:NSOnState];
-#else
-	[checkBox_updatesIncludeBetas setEnabled:[checkBox_updatesAutomatic state]];
-#endif
 }
 
 /*!

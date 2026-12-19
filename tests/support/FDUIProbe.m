@@ -52,6 +52,11 @@
  *   menu-action <selector>            send a menu action, as choosing its menu item does
  *   get-info <chat>                   open the Get Info window for the chat's contact
  *   expect-control-text <title> | <text>  fail unless a label or button in that window shows the text
+ *   expect-no-control-text <title> | <text>  fail if a visible label or button in that window shows the text
+ *   prefs <pane>                      open Preferences at a pane ("General", "Accounts", ...)
+ *   app-pref <group> <key>=<value>    set an application preference, as irc-pref does for the account
+ *   old-log <chat> <days>             write a chat log last changed that many days ago
+ *   expect-log <chat> / wait-log-gone <s> <chat>
  *   expect-no-notification <text>     fail if any notification so far contains the text
  *   wait-chat <s> <name>              wait until a chat with this name is open
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
@@ -103,6 +108,8 @@
 - (id)valueForProperty:(NSString *)key;
 - (void)setEnabled:(BOOL)enabled;
 - (id)preferenceController;
+- (void)openPreferencesToCategoryWithIdentifier:(NSString *)identifier;
++ (NSString *)logBasePath;
 - (NSUInteger)unviewedContentCount;
 - (NSInteger)flagsForContact:(id)contact;
 - (id)account;
@@ -485,6 +492,45 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			return NO;
 		});
 		return NO;
+	} else if ([command isEqualToString:@"prefs"]) {
+		[[adium preferenceController] openPreferencesToCategoryWithIdentifier:argument];
+	} else if ([command isEqualToString:@"app-pref"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSRange equals = [w[1] rangeOfString:@"=" options:NSBackwardsSearch];
+		if (equals.location == NSNotFound) { FDFail([@"app-pref needs <group> key=value: " stringByAppendingString:argument]); return YES; }
+		[[adium preferenceController] setPreference:FDPrefValue([w[1] substringFromIndex:NSMaxRange(equals)])
+		                                     forKey:[w[1] substringToIndex:equals.location] group:w[0]];
+	} else if ([command isEqualToString:@"old-log"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *chat = [[[objc_getClass("AILoggerPlugin") logBasePath] stringByAppendingPathComponent:@"IRC.probe"] stringByAppendingPathComponent:w[0]];
+		NSString *bundle = [chat stringByAppendingPathComponent:@"old.chatlog"];
+		NSString *file = [bundle stringByAppendingPathComponent:@"old.xml"];
+		// Private like the logs Fadim writes: the harness checks every log's permissions.
+		[[NSFileManager defaultManager] createDirectoryAtPath:bundle withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:NULL];
+		[[NSFileManager defaultManager] createFileAtPath:file contents:[@"<chat/>" dataUsingEncoding:NSUTF8StringEncoding] attributes:@{NSFilePosixPermissions: @0600}];
+		NSDate *date = [NSDate dateWithTimeIntervalSinceNow:-[w[1] doubleValue] * 86400];
+		[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: date} ofItemAtPath:file error:NULL];
+		[[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: date} ofItemAtPath:bundle error:NULL];
+	} else if ([command isEqualToString:@"wait-log-gone"] || [command isEqualToString:@"expect-log"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *chat = [[[objc_getClass("AILoggerPlugin") logBasePath] stringByAppendingPathComponent:@"IRC.probe"] stringByAppendingPathComponent:w[[command isEqualToString:@"expect-log"] ? 0 : 1]];
+		if ([command isEqualToString:@"expect-log"]) {
+			if (![[NSFileManager defaultManager] fileExistsAtPath:chat]) FDFail([@"log is gone: " stringByAppendingString:w[0]]);
+		} else {
+			FDPoll([w[0] doubleValue], [@"log deleted: " stringByAppendingString:w[1]], ^BOOL{
+				return ![[NSFileManager defaultManager] fileExistsAtPath:chat];
+			});
+			return NO;
+		}
+	} else if ([command isEqualToString:@"expect-no-control-text"]) {
+		NSRange bar = [argument rangeOfString:@" | "];
+		NSString *title = bar.location == NSNotFound ? @"" : [argument substringToIndex:bar.location];
+		NSString *text = bar.location == NSNotFound ? argument : [argument substringFromIndex:NSMaxRange(bar)];
+		for (NSWindow *window in NSApp.windows) {
+			if (window.visible && [window.title isEqualToString:title] && FDViewShowsText(window.contentView, text)) {
+				FDFail([NSString stringWithFormat:@"\"%@\" shows %@", title, text]);
+			}
+		}
 	} else if ([command isEqualToString:@"get-info"]) {
 		id object = [FDChat(argument) valueForKey:@"listObject"];
 		Class inspector = objc_getClass("AIContactInfoWindowController");

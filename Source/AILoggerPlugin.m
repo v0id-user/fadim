@@ -15,6 +15,7 @@
  */
 
 #import "AILoggerPlugin.h"
+#import "FDLogRetention.h"
 #import "AILogTextContent.h"
 #import "AIChatLog.h"
 #import "AILogFromGroup.h"
@@ -266,6 +267,18 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 						ofObject:adium.preferenceController
 						  change:nil
 						 context:NULL];
+
+	// Expired logs go a little after launch, once a day after that, and whenever the setting changes.
+	[adium.preferenceController addObserver:self
+								 forKeyPath:PREF_KEYPATH_LOGGER_KEEP_DAYS
+									options:NSKeyValueObservingOptionNew
+									context:NULL];
+	[self performSelector:@selector(deleteExpiredLogs) withObject:nil afterDelay:30.0];
+	logRetentionTimer = [[NSTimer scheduledTimerWithTimeInterval:24 * 60 * 60
+														  target:self
+														selector:@selector(deleteExpiredLogs)
+														userInfo:nil
+														 repeats:YES] retain];
 	
 	//Toolbar item
 	NSToolbarItem	*toolbarItem;
@@ -304,6 +317,38 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 	dispatch_group_wait(closingIndexGroup, DISPATCH_TIME_FOREVER);
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
 	[adium.preferenceController removeObserver:self forKeyPath:PREF_KEYPATH_LOGGER_ENABLE];
+	[adium.preferenceController removeObserver:self forKeyPath:PREF_KEYPATH_LOGGER_KEEP_DAYS];
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(deleteExpiredLogs) object:nil];
+	[logRetentionTimer invalidate];
+	[logRetentionTimer release]; logRetentionTimer = nil;
+}
+
+/*!
+ * @brief Delete the logs older than the user chose to keep, and drop them from the search index.
+ *
+ * Logs still being written are left alone. Nothing happens when logs are kept forever.
+ */
+- (void)deleteExpiredLogs
+{
+	NSInteger days = [[adium.preferenceController preferenceForKey:KEY_LOGGER_KEEP_DAYS group:PREF_GROUP_LOGGING] integerValue];
+	if (days <= 0) return;
+
+	NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-(NSTimeInterval)days * 24 * 60 * 60];
+	NSString *logs = [[self class] logBasePath];
+	__block NSSet *openLogs = nil;
+	dispatch_sync(activeAppendersMutationQueue, ^{
+		openLogs = [[NSSet setWithArray:[[activeAppenders allValues] valueForKey:@"path"]] retain];
+	});
+
+	__block __typeof__(self) bself = self;
+	dispatch_group_async(loggerPluginGroup, ioQueue, blockWithAutoreleasePool(^{
+		NSSet *deleted = FDDeleteLogsOlderThan(logs, cutoff, openLogs);
+		[openLogs release];
+		if (deleted.count) {
+			AILogWithSignature(@"Deleted %lu logs older than %ld days", (unsigned long)deleted.count, (long)days);
+			[bself removePathsFromIndex:deleted];
+		}
+	}));
 }
 
 - (void)dealloc
@@ -668,6 +713,12 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 #pragma mark KeyValueObserving
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
 {
+	// The preference controller hands observers to the group's container, so keyPath has no group.
+	if ([keyPath isEqualToString:KEY_LOGGER_KEEP_DAYS]) {
+		[self deleteExpiredLogs];
+		return;
+	}
+
 	BOOL	newLogValue;
 	self.logHTML = YES;
 	
