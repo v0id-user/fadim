@@ -406,6 +406,16 @@ def scenario_channel(ctx) -> list[str]:
     for log in logs:
         if log.stat().st_mode & 0o077:
             failures.append(f"{log.name} is readable by others: {oct(log.stat().st_mode & 0o777)}")
+
+    # The search index goes in Fadim's own caches folder, never in Adium's.
+    caches = ctx.out / "app" / "home" / "Library" / "Caches"
+    index_folder = caches / "Fadim" / "Default"
+    if not index_folder.is_dir():
+        failures.append(f"{index_folder} was not created")
+    elif index_folder.stat().st_mode & 0o077:
+        failures.append(f"{index_folder} is readable by others: {oct(index_folder.stat().st_mode & 0o777)}")
+    if (caches / "Adium").exists():
+        failures.append("Fadim wrote to Library/Caches/Adium")
     return failures
 
 

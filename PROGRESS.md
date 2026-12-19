@@ -13,17 +13,16 @@ Status words:
 
 ```bash
 make                 # build/Debug/Fadim.app
-make unit-test       # 56 tests
+make unit-test       # 59 tests
 make irc-test        # needs ergo and soju; see tests/README.md
 ```
 
 Open items, most useful first:
 
-1. Log retention preference (not done)
-2. WKWebView message view (not done; see docs/decisions.md)
-3. Tests for sleep/wake and network-change reconnects, log search and ZNC playback
-4. A Fadim application icon to replace Adium's duck
-5. The Edit menu shows Start Dictation twice and Emoji & Symbols three times. AppKit
+1. WKWebView message view (not done; see docs/decisions.md)
+2. Tests for sleep/wake and network-change reconnects, log search and ZNC playback
+3. A Fadim application icon to replace Adium's duck
+4. The Edit menu shows Start Dictation twice and Emoji & Symbols three times. AppKit
    adds these items, not the nib or Fadim's code, and the cause is not found yet.
 
 ## Requirements
@@ -36,7 +35,7 @@ Open items, most useful first:
 | Native arm64 | Done | `make` builds the native architecture; `lipo -archs` on the debug app shows `arm64` |
 | Universal release build | Done, untested | `make release` sets `ARCHS=arm64 x86_64`; see docs/performance.md for the last run |
 | No Electron, no web runtime | Done | AppKit and the system WebKit only |
-| CI | See `.github/workflows` | |
+| CI | Done | `.github/workflows/ci.yml` builds, runs the unit tests and every integration scenario on a macOS arm64 runner for each push; runs 50415795822, 50416197618 and 50416977700 passed |
 | Dependency provenance | Done | docs/dependencies.md |
 
 ### Scope: IRC only
@@ -45,7 +44,7 @@ Open items, most useful first:
 | --- | --- | --- |
 | Every non-IRC service removed with its code, UI and resources | Done | commit 3856de7 deleted 795,494 lines, libpurple and GLib included |
 | libpurple evaluated | Done | replaced by a native engine; docs/decisions.md |
-| File transfers removed | See the file transfer commit | |
+| File transfers removed | Done | commit 7ab9f41; `channel` saves the menus and none offers to send a file |
 | Plugin loader, Xtras downloader, updater, help book removed | Done | commits db927e7, 3d2a412 |
 
 ### Look and feel
@@ -55,6 +54,9 @@ Open items, most useful first:
 | Adium's windows, toolbar, tabs, member list, styles, sounds, emoticons kept | Done | the snapshots each integration run saves (`<out>/<scenario>/*.png`) |
 | No flattening or monochrome redesign in dark mode | Done | `NSRequiresAquaSystemAppearance`; snapshots taken in dark mode show the light Aqua windows |
 | Fadim's name in menus and the About box | Done | `channel` scenario checks the menus; About box snapshot |
+| Fadim's name in every window and translation | Done | commit 772b257 renamed it in all nibs and strings files; `plutil -lint` passes on all 120 strings files |
+| Get Info window | Done | `channel` opens it and checks it shows the contact's fields (commit d1fba34) |
+| AppleScript `%_` keywords | Done | `channel` sends `%_uptime` and the peer receives the uptime (commit 5cf6cce) |
 | Application icon | Not done | still Adium's duck |
 
 ### IRC
@@ -126,7 +128,7 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 | --- | --- | --- |
 | Local logging | Done | `channel` reads the log files |
 | Log search | Done, untested | Adium's log viewer with SearchKit |
-| Retention preference | Not done | |
+| Retention preference | Done | General preferences, "Keep logs:"; unit `FDLogRetentionTests`; `channel` sets 30 days and checks an old log goes and a recent one stays |
 | Long URLs | Done, untested | AutoHyperlinks |
 
 ### Security
@@ -147,7 +149,7 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 | Requirement | Status | Evidence |
 | --- | --- | --- |
 | Own name, bundle identifier and support folder | Done | `io.github.v0id-user.fadim`, `~/Library/Application Support/Fadim` |
-| Never touches Adium's data | Done | separate folder, preferences, Keychain code and debug logs |
+| Never touches Adium's data | Done | separate folder, caches, preferences, Keychain code and debug logs; `channel` checks the caches folder. Earlier builds shared Adium's caches folder and script helper; see docs/security.md |
 | Migration from Adium | Not done | Fadim imports nothing; Adium's data stays as it is |
 | Attribution, licenses, no implied affiliation | Done | README, About box, Credits.rtf, License.txt |
 
