@@ -680,6 +680,9 @@ static void FDUIProbeStart(void)
 	NSString *script = [[[NSProcessInfo processInfo] environment] objectForKey:@"FADIM_PROBE_SCRIPT"];
 	gOut = [[[NSProcessInfo processInfo] environment] objectForKey:@"FADIM_PROBE_OUT"];
 	if (!script || !gOut) return;
+	// The probe belongs in Fadim only. Where SIP does not strip DYLD_* variables (CI runners), a
+	// process Fadim starts, such as osascript, would otherwise try to load it too and die.
+	unsetenv("DYLD_INSERT_LIBRARIES");
 	CFAbsoluteTime processStart = FDProcessStart();
 	[[NSNotificationCenter defaultCenter] addObserverForName:@"AIApplicationDidFinishLoading" object:nil queue:nil
 	                                              usingBlock:^(NSNotification *note) {
