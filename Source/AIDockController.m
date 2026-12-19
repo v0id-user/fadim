@@ -28,7 +28,6 @@
 #define DOCK_DEFAULT_PREFS			@"DockPrefs"
 #define ICON_DISPLAY_DELAY			0.1
 
-#define LAST_ICON_UPDATE_VERSION	@"Adium:Last Icon Update Version"
 
 #define CONTINUOUS_BOUNCE_INTERVAL  0
 #define SINGLE_BOUNCE_INTERVAL		999
@@ -46,7 +45,6 @@
 - (void)_stopBouncing;
 - (BOOL)_bounceWithInterval:(double)delay;
 - (AIIconState *)iconStateFromStateDict:(NSDictionary *)stateDict folderPath:(NSString *)folderPath;
-- (void)updateAppBundleIcon;
 - (void)updateDockView;
 - (void)updateDockBadge;
 - (void)animateDockIcon;
@@ -108,13 +106,6 @@
 	                       selector:@selector(appWillChangeActive:) 
 	                           name:NSApplicationWillResignActiveNotification 
 	                         object:nil];
-	
-	//If Adium has been upgraded since the last time we ran re-apply the user's custom icon
-	NSString	*lastVersion = [[NSUserDefaults standardUserDefaults] objectForKey:LAST_ICON_UPDATE_VERSION];
-	if (![[NSApp applicationVersion] isEqualToString:lastVersion]) {
-		[self updateAppBundleIcon];
-		[[NSUserDefaults standardUserDefaults] setObject:[NSApp applicationVersion] forKey:LAST_ICON_UPDATE_VERSION];
-	}
 }
 
 - (void)controllerWillClose
@@ -337,12 +328,8 @@
 				}
 			}
 			
-			//Write the icon to the Adium application bundle so that Finder will see it.
-			//On launch we only need to update the icon file if this is a new version of Adium.
-			//When preferences change we always want to update it
-			if (!firstTime) {
-				[self updateAppBundleIcon];
-			}
+			// The chosen icon is the Dock's while Fadim runs. Finder keeps the bundle's own icon:
+			// writing one into the bundle breaks its code signature.
 
 			//Recomposite the icon
 			[self _setNeedsDisplay];
@@ -393,23 +380,6 @@
 									   selector:@selector(_buildIcon)
 									   userInfo:nil
 										repeats:NO];
-	}
-}
-
-- (void)updateAppBundleIcon
-{	
-	NSImage *image = [[[availableIconStateDict objectForKey:@"State"] objectForKey:@"ApplicationIcon"] image];
-	if (!image)
-		image = [[[availableIconStateDict objectForKey:@"State"] objectForKey:@"Base"] image];
-	
-	if (image) {
-		[[NSWorkspace sharedWorkspace] setIcon:image
-									   forFile:[[NSBundle mainBundle] bundlePath]
-									   options:0];
-		
-		//Finder won't update Adium's icon to match the new one until it is restarted if we don't
-		//tell NSWorkspace to note the change.
-		[[NSWorkspace sharedWorkspace] noteFileSystemChanged:[[NSBundle mainBundle] bundlePath]];
 	}
 }
 
