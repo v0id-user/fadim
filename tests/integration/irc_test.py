@@ -286,12 +286,146 @@ class Blaster:
                     pass
 
 
+class ScriptedServer:
+    """A small IRC server written for one test, for what no local daemon does on demand: a server
+    from before IRCv3 that does not know CAP, one that refuses every capability asked for, and
+    NickServ asking a registered nick to identify the way Atheme's and Anope's do (ergo refuses the
+    nick outright instead). It serves one client at a time and records each line it reads with the
+    time it read it."""
+
+    NOTICE_IDENTIFY = ("This nickname is registered. Please choose a different nickname, "
+                       "or identify via \x02/msg NickServ identify <password>\x02.")
+
+    def __init__(self, work: Path, name: str, cap: str, services_password: str | None = None):
+        """cap: "unknown" answers CAP with 421; "refuse" lists server-time and message-tags and
+        refuses each CAP REQ. services_password: when set, NickServ asks the client to identify once it
+        has registered, and accepts that password only."""
+        self.name = name
+        self.dir = work / name
+        self.dir.mkdir(parents=True)
+        self.cap = cap
+        self.services_password = services_password
+        self.port = free_port()
+        self.listener = socket.create_server(("127.0.0.1", self.port))
+        self.lines: list[tuple[float, str]] = []
+        self.cond = threading.Condition()
+        self.conn: socket.socket | None = None
+        self.nick = ""
+        self.log = (self.dir / f"{name}.log").open("a", encoding="utf-8")
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def send(self, line: str) -> None:
+        self.log.write(f">> {line}\n")
+        self.log.flush()
+        if self.conn:
+            self.conn.sendall(line.encode() + b"\r\n")
+
+    def expect(self, predicate: Callable[[str], bool], what: str, timeout: float = 30.0, start: int = 0) -> tuple[float, str]:
+        deadline = time.time() + timeout
+        with self.cond:
+            while True:
+                for index in range(start, len(self.lines)):
+                    if predicate(self.lines[index][1]):
+                        return self.lines[index]
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise Failure(f"{self.name} never read {what}")
+                self.cond.wait(remaining)
+
+    def received(self, predicate: Callable[[str], bool]) -> list[tuple[float, str]]:
+        with self.cond:
+            return [entry for entry in self.lines if predicate(entry[1])]
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                self.conn, _ = self.listener.accept()
+            except OSError:
+                return
+            self._converse()
+
+    def _converse(self) -> None:
+        user, registered, buffer = False, False, b""
+        server = f"{self.name}.test"
+        while True:
+            try:
+                data = self.conn.recv(65536)
+            except OSError:
+                return
+            if not data:
+                return
+            buffer += data
+            while b"\r\n" in buffer:
+                raw, buffer = buffer.split(b"\r\n", 1)
+                line = raw.decode("utf-8", "replace")
+                self.log.write(f"<< {line}\n")
+                self.log.flush()
+                with self.cond:
+                    self.lines.append((time.time(), line))
+                    self.cond.notify_all()
+                words = line.split(" ")
+                command, args = words[0].upper(), words[1:]
+                if command == "CAP":
+                    sub = args[0].upper() if args else ""
+                    if self.cap == "unknown":
+                        self.send(f":{server} 421 {self.nick or '*'} CAP :Unknown command")
+                    elif sub == "LS":
+                        self.send(f":{server} CAP * LS :server-time message-tags")
+                    elif sub == "REQ":
+                        self.send(f":{server} CAP * NAK :{line.split(' :', 1)[1] if ' :' in line else ' '.join(args[1:])}")
+                elif command == "NICK" and args:
+                    self.nick = args[0]
+                elif command == "USER":
+                    user = True
+                elif command == "PING":
+                    self.send(f":{server} PONG {server} {' '.join(args)}")
+                elif command == "JOIN" and args:
+                    channel = args[0]
+                    self.send(f":{self.nick}!u@127.0.0.1 JOIN {channel}")
+                    self.send(f":{server} 353 {self.nick} = {channel} :{self.nick} helper")
+                    self.send(f":{server} 366 {self.nick} {channel} :End of /NAMES list.")
+                elif command == "PRIVMSG" and len(args) >= 2 and args[0].lower() == "nickserv":
+                    text = line.split(" :", 1)[1] if " :" in line else ""
+                    said = text.split(" ")
+                    if self.services_password and said[0].lower() == "identify":
+                        if said[-1] == self.services_password:
+                            self.send(f":NickServ!NickServ@services.test NOTICE {self.nick} :You are now identified for \x02{self.nick}\x02.")
+                        else:
+                            self.send(f":NickServ!NickServ@services.test NOTICE {self.nick} :Invalid password for \x02{self.nick}\x02.")
+                elif command == "QUIT":
+                    self.send(f"ERROR :Closing link ({' '.join(args)})")
+                    self.conn.close()
+                    return
+                if self.nick and user and not registered:
+                    registered = True
+                    for reply in (f"001 {self.nick} :Welcome", f"002 {self.nick} :Your host is {server}",
+                                  f"003 {self.nick} :This server was created today", f"004 {self.nick} {server} 1 i nt",
+                                  f"005 {self.nick} CHANTYPES=# PREFIX=(ov)@+ NETWORK={self.name} :are supported",
+                                  f"422 {self.nick} :MOTD File is missing"):
+                        self.send(f":{server} {reply}")
+                    if self.services_password:
+                        self.send(f":NickServ!NickServ@services.test NOTICE {self.nick} :{self.NOTICE_IDENTIFY}")
+
+    def say(self, channel: str, text: str) -> None:
+        self.send(f":helper!h@{self.name}.test PRIVMSG {channel} :{text}")
+
+    def stop(self) -> None:
+        for sock in (self.conn, self.listener):
+            if sock:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+
 class Ergo:
-    def __init__(self, work: Path, name: str = "ergo"):
+    def __init__(self, work: Path, name: str = "ergo", configure: Callable[[dict], None] | None = None):
+        """configure: changes a test makes to ergo's configuration after the ones every test uses."""
         self.binary = find_tool("ergo")
         self.dir = work / name
         self.port = free_port()
         self.tls_port = free_port()
+        self.configure = configure
         self.proc: subprocess.Popen | None = None
 
     def start(self) -> None:
@@ -312,6 +446,8 @@ class Ergo:
         config["languages"]["enabled"] = False
         config["datastore"]["path"] = "ircd.db"
         config["logging"] = [{"method": "file", "filename": "ergo.log", "type": "* -userinput -useroutput", "level": "info"}]
+        if self.configure:
+            self.configure(config)
         (self.dir / "ergo.motd").write_text("Fadim test server\n")
         (self.dir / "ircd.yaml").write_text(yaml.safe_dump(config))
         subprocess.run([self.binary, "mkcerts", "--conf", "ircd.yaml", "--quiet"], cwd=self.dir, check=True, capture_output=True)
@@ -2146,6 +2282,279 @@ def scenario_reconnect(ctx) -> list[str]:
 
 
 
+def secrets_left(ctx, secrets: list[str]) -> list[str]:
+    """Where any of the secrets appears in what the test app kept: its home (chat logs, the search
+    index, caches, its debug log), its output, the message view text the probe saved, and the test
+    copy's preferences. The probe's own report is left out, since it repeats the commands it ran."""
+    found = []
+    folder = ctx.out / "app"
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file() or path.name == "report.txt" or path.suffix in (".png", ".probe"):
+            continue
+        data = path.read_bytes()
+        for secret in secrets:
+            for encoded in (secret.encode("utf-8"), secret.encode("utf-16-le"), secret.encode("utf-16-be")):
+                if encoded in data:
+                    found.append(f"{secret!r} is in {path.relative_to(ctx.out)}")
+                    break
+    prefs = subprocess.run(["defaults", "export", TEST_BUNDLE_ID, "-"], capture_output=True, text=True).stdout
+    found.extend(f"{secret!r} is in the test app's preferences" for secret in secrets if secret in prefs)
+    return found
+
+
+def scenario_services(ctx) -> list[str]:
+    """Two scripted servers (see ScriptedServer). The first does not know CAP: Fadim must register
+    at once. Its NickServ asks the user to identify. As in Adium, Fadim's own password prompt stands
+    in for that notice, which it does not show: a wrong password is refused and Fadim asks again,
+    and the right one identifies the user. A /msg NickServ IDENTIFY the user types goes to the
+    server as typed, and the reply to it shows. Each password is sent once per answer and appears
+    nowhere Fadim shows or keeps text. The second server refuses every capability Fadim asks for:
+    Fadim ends the negotiation and works without them."""
+    wrong, right = "wrong-pass-7", "svc-pass-1"
+    old = ScriptedServer(ctx.work, "old", cap="unknown", services_password=right)
+    picky = ScriptedServer(ctx.work, "picky", cap="refuse")
+    ctx.servers.extend([old, picky])
+    app = ctx.app(probe_script(
+        f"irc-account svcuser 127.0.0.1 {old.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        f"fill-password-prompt 20 {wrong}",
+        # NickServ refuses it, and Fadim asks again.
+        f"fill-password-prompt 20 {right}",
+        "signal identified",
+        "wait-file 30 accepted",
+        "irc-join #svc",
+        "wait-participant #svc 20 helper",
+        "signal joined-old",
+        "wait-text #svc 20 hello after identifying",
+        f"irc-type #svc /msg NickServ IDENTIFY {right}",
+        "wait-text NickServ 20 IDENTIFY ••••••",
+        "wait-text NickServ 20 You are now identified for svcuser",
+        "expect-count NickServ 1 You are now identified for svcuser",
+        "expect-no-text NickServ This nickname is registered",
+        "expect-no-text NickServ Invalid password",
+        # Fadim keeps no transcript of NickServ, as Adium did not; a chat with Q is kept, without the password.
+        f"irc-type #svc /msg Q AUTH svcuser {right}",
+        "wait-text Q 20 AUTH •••••• ••••••",
+        "save-text NickServ nickserv.txt",
+        "save-text Q q.txt",
+        "save-text #svc svc.txt",
+        f"irc-account capuser 127.0.0.1 {picky.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #nak",
+        "wait-participant #nak 20 helper",
+        "signal joined-picky",
+        "wait-text #nak 20 hello without capabilities",
+        "irc-disconnect",
+        "wait-offline 10",
+        "irc-use svcuser",
+        "irc-disconnect",
+        "wait-offline 10",
+    ))
+    failures: list[str] = []
+    try:
+        asked, _ = old.expect(lambda l: l.startswith("CAP LS"), "CAP LS")
+        nick_at, _ = old.expect(lambda l: l.startswith("NICK "), "NICK")
+        if nick_at - asked > 2:
+            failures.append(f"Fadim waited {nick_at - asked:.1f}s to register after the server refused CAP")
+        ctx.wait_signal("identified", 60)
+        old.expect(lambda l: l == f"PRIVMSG NickServ :IDENTIFY {right}", "the IDENTIFY from the second prompt")
+        ctx.go("accepted")
+        ctx.wait_signal("joined-old", 60)
+        old.say("#svc", "hello after identifying")
+        old.expect(lambda l: l == f"PRIVMSG NickServ :IDENTIFY {right}" and len(old.received(lambda m: m == l)) == 2,
+                   "the typed IDENTIFY, as typed")
+        identifies = [line for _, line in old.received(lambda l: "IDENTIFY" in l.upper())]
+        if identifies != [f"PRIVMSG NickServ :IDENTIFY {wrong}", f"PRIVMSG NickServ :IDENTIFY {right}",
+                          f"PRIVMSG NickServ :IDENTIFY {right}"]:
+            failures.append(f"Fadim sent these to NickServ: {identifies}")
+        old.expect(lambda l: l == f"PRIVMSG Q :AUTH svcuser {right}", "the AUTH to Q, as typed")
+        if old.received(lambda l: l.startswith("CAP END")):
+            failures.append("Fadim sent CAP END to a server that does not know CAP")
+        picky.expect(lambda l: l.startswith("CAP REQ"), "CAP REQ")
+        picky.expect(lambda l: l == "CAP END", "CAP END after the refusal")
+        ctx.wait_signal("joined-picky", 60)
+        picky.say("#nak", "hello without capabilities")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    logs = ctx.out / "app" / "home" / "Library" / "Application Support" / "Fadim" / "Users" / "Default" / "Logs"
+    q_logs = list((logs / "IRC.svcuser").glob("q/*/*.xml")) if logs.exists() else []
+    if not q_logs:
+        failures.append("no transcript of the chat with Q was written")
+    elif not any("AUTH •••••• ••••••" in log.read_text() for log in q_logs):
+        failures.append("the transcript of the chat with Q does not show the AUTH it sent")
+    failures.extend(secrets_left(ctx, [wrong, right]))
+    return failures
+
+
+def scenario_features(ctx) -> list[str]:
+    """IRC features a user reaches through Fadim's own windows and typed commands, against ergo:
+    connect commands typed into the account editor (with $me), Tab completing a nick, the channel
+    list and its Join button, typed /join, /part, /who and /quit, ChanServ, MONITOR presence for a
+    contact added as Add Contact does, kept through a reconnect, and a bookmark set to join
+    automatically that joins its channel when Fadim starts again, while a channel that was only
+    open stays closed."""
+    ergo = ctx.ergo()
+    owner = ctx.peer("fadimfeat", ergo.port)
+    owner.send("PRIVMSG NickServ :REGISTER feat-pass-1")
+    owner.expect(lambda l: "NickServ" in l and "created" in l.lower(), "account registration")
+    owner.close()
+    lister = ctx.peer("lister", ergo.port)
+    lister.send("JOIN #listed")
+    lister.expect(lambda l: " 366 lister #listed " in l, "lister in #listed")
+    lister.send("TOPIC #listed :Shown in the channel list")
+    lister.expect(lambda l: " TOPIC #listed " in l, "the topic of #listed")
+    # Kept with the output, so both launches' logs can be read after a failure.
+    home = ctx.out / "home"
+    failures: list[str] = []
+    account = [f"irc-account fadimfeat 127.0.0.1 {ergo.port}",
+               "irc-pref IRC:Use SSL=@bool:0",
+               "irc-pref IRC:Authentication=@int:2"]
+
+    first = ctx.app(probe_script(
+        *account,
+        "irc-password feat-pass-1",
+        "edit-account", "wait 2",
+        "type-account-field textView_commands /join #feat\\n/msg lister hello from $me",
+        "click-button OK", "wait 1",
+        "irc-connect",
+        "wait-online 20",
+        "wait-chat 20 #feat",
+        "wait-participant #feat 20 completeme",
+        "type-tab #feat compl",
+        'expect-entry #feat "completeme: "',
+        "irc-type #feat /msg ChanServ REGISTER #feat",
+        "wait-text ChanServ 20 Channel #feat successfully registered",
+        "irc-type #feat /who completeme",
+        "wait-text #feat 20 completeme (~u@127.0.0.1) Fadim test peer",
+        "wait-text #feat 20 End of WHO list",
+        "irc-type #feat /list",
+        "wait-table-text 30 #listed",
+        "choose-table-row #listed",
+        "click-button Join",
+        "wait-participant #listed 20 lister",
+        "expect-topic #listed Shown in the channel list",
+        "irc-type #listed /part #listed",
+        "irc-type #feat /join #typed",
+        "wait-participant #typed 20 completeme",
+        "add-contact buddy",
+        "wait 1",
+        "expect-contact buddy offline",
+        "signal monitor-on",
+        "wait-contact 20 buddy online",
+        "signal buddy-seen",
+        "wait-contact 20 buddy offline",
+        "irc-disconnect",
+        "wait-offline 10",
+        "irc-password feat-pass-1",
+        "irc-connect",
+        "wait-online 20",
+        "signal reconnected",
+        "wait-contact 20 buddy online",
+        "irc-type #feat /join #mark",
+        "wait-participant #mark 20 completeme",
+        "add-bookmark #mark autojoin",
+        "irc-type #feat /quit Leaving for the test",
+        "wait-offline 10",
+        "signal quit",
+        "wait-file 30 stayed-offline",
+        "wait-offline 1",
+    ), limit=180, home=home, name="app-first")
+    try:
+        lister.expect(lambda l: l.startswith(":fadimfeat!") and l.endswith("PRIVMSG lister :hello from fadimfeat"),
+                      "the connect command's message, with $me replaced")
+        completeme = ctx.peer("completeme", ergo.port)
+        completeme.send("JOIN #feat,#typed,#mark")
+        names = completeme.expect(lambda l: " 353 completeme " in l and "#feat" in l, "the names in #feat")
+        if "@fadimfeat" not in names:
+            failures.append(f"fadimfeat was not the first in #feat (joined by its connect command): {names}")
+        completeme.expect(lambda l: " 366 completeme #mark " in l, "completeme in #mark")
+        start = lister.mark()
+        lister.expect(lambda l: l.startswith(":fadimfeat!") and l.endswith("JOIN #listed"), "Fadim joining #listed from the channel list", start=start)
+        lister.expect(lambda l: l.startswith(":fadimfeat!") and " PART #listed" in l, "Fadim parting #listed", start=start)
+        completeme.expect(lambda l: l.startswith(":fadimfeat!") and l.endswith("JOIN #typed"), "Fadim joining #typed")
+        completeme.send("PRIVMSG ChanServ :INFO #feat")
+        completeme.expect(lambda l: "ChanServ" in l and "Founder: fadimfeat" in l, "ChanServ naming fadimfeat the founder of #feat")
+        ctx.wait_signal("monitor-on", 60)
+        buddy = ctx.peer("buddy", ergo.port)
+        ctx.wait_signal("buddy-seen", 30)
+        buddy.send("QUIT :back soon")
+        buddy.close()
+        ctx.wait_signal("reconnected", 60)
+        buddy = ctx.peer("buddy", ergo.port)
+        start = completeme.mark()
+        completeme.expect(lambda l: l.startswith(":fadimfeat!") and l.endswith("JOIN #mark"), "Fadim joining #mark", start=start)
+        completeme.expect(lambda l: l.startswith(":fadimfeat!") and " QUIT " in l and "Leaving for the test" in l,
+                          "Fadim quitting with the typed reason", start=start)
+        ctx.wait_signal("quit", 30)
+        quit_mark = completeme.mark()
+        time.sleep(5)
+        if any(l.startswith(":fadimfeat!") and " JOIN " in l for l in completeme.lines[quit_mark:]):
+            failures.append("Fadim connected again after the user typed /quit")
+        ctx.go("stayed-offline")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = first.finish()
+    ctx.record_app(status, output)
+    if status != 0:
+        failures.append(f"first launch: app probe exited {status}")
+    # The next launch starts the day's debug log afresh.
+    debug = home / "Library" / "Logs" / "Fadim Debug"
+    if debug.is_dir():
+        shutil.copytree(debug, ctx.out / "app-first" / "debug-log")
+
+    # Fadim starts again: the bookmark joins #mark; #typed, which was only open, stays closed.
+    second = ctx.app(probe_script(
+        "irc-use fadimfeat",
+        "irc-password feat-pass-1",
+        "irc-connect",
+        "wait-online 20",
+        "wait-participant #mark 20 completeme",
+        # The contact saved in the last launch is watched again.
+        "wait-contact 20 buddy online",
+        "signal marked",
+        "wait-file 30 checked",
+        "irc-disconnect",
+        "wait-offline 10",
+        "signal disconnected",
+    ), home=home, name="app-second")
+    try:
+        start = completeme.mark()
+        completeme.expect(lambda l: l.startswith(":fadimfeat!") and l.endswith("JOIN #mark"), "the bookmark joining #mark after a relaunch", start=start)
+        ctx.wait_signal("marked", 30)
+        completeme.expect(lambda l: l.startswith(":fadimfeat!") and l.endswith("JOIN #feat"), "the connect command joining #feat again", start=start)
+        time.sleep(2)
+        if any(l.startswith(":fadimfeat!") and l.endswith("JOIN #typed") for l in completeme.lines[start:]):
+            failures.append("Fadim joined #typed after a relaunch, though only #mark is bookmarked")
+        ctx.go("checked")
+        ctx.wait_signal("disconnected", 30)
+        quit_line = completeme.expect(lambda l: l.startswith(":fadimfeat!") and " QUIT " in l, "Fadim quitting", start=start)
+        if "Leaving for the test" in quit_line:
+            failures.append(f"the reason typed with /quit became the account's quit message: {quit_line}")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = second.finish()
+    ctx.record_app(status, output)
+    # After a reconnect the connect commands and the open chats both name #feat; it is joined once.
+    launches = [("first launch", ctx.out / "app-first" / "debug-log"), ("second launch", debug)]
+    for launch, log in [(launch, log) for launch, folder in launches for log in folder.glob("*.log")]:
+        connection: list[str] = []
+        for line in log.read_text(errors="replace").splitlines():
+            if " >> CAP LS " in line:
+                connection = []
+            elif " >> JOIN " in line:
+                target = line.split(" >> JOIN ", 1)[1].split(" ")[0].lower()
+                if target in connection:
+                    failures.append(f"{launch}: JOIN {target} sent twice on one connection")
+                connection.append(target)
+    return failures
+
+
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
     "tls-trust": (scenario_tls_trust, ["ergo"]),
@@ -2161,6 +2570,8 @@ SCENARIOS = {
     "certfp": (scenario_certfp, ["ergo", "openssl"]),
     "znc": (scenario_znc, ["ergo", "znc"]),
     "soju": (scenario_soju, ["ergo", "soju", "sojudb"]),
+    "services": (scenario_services, []),
+    "features": (scenario_features, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
@@ -2182,8 +2593,8 @@ class Context:
         self.app_status: int | None = None
         self.app_output = ""
 
-    def ergo(self, name: str = "ergo") -> Ergo:
-        server = Ergo(self.work, name)
+    def ergo(self, name: str = "ergo", configure: Callable[[dict], None] | None = None) -> Ergo:
+        server = Ergo(self.work, name, configure)
         server.start()
         self.servers.append(server)
         return server
@@ -2211,16 +2622,18 @@ class Context:
         self.crowds.append(crowd)
         return crowd
 
-    def app(self, script: str, limit: int = 120, home: Path | None = None) -> App:
+    def app(self, script: str, limit: int = 120, home: Path | None = None, name: str = "app") -> App:
+        """name: the launch's folder under the scenario's output, for a scenario that launches more than once."""
         # A launch on a kept home continues from the preferences the last one left.
         if home is None or not home.exists():
             clear_test_preferences()
-        app = App(self.app_path, self.probe, self.out / "app", script, limit, home)
+        app = App(self.app_path, self.probe, self.out / name, script, limit, home)
         self.apps.append(app)
         return app
 
     def wait_signal(self, name: str, timeout: float) -> None:
-        path = self.out / "app" / f"signal-{name}"
+        """Signals and go files belong to the launch started last."""
+        path = self.apps[-1].out / f"signal-{name}"
         deadline = time.time() + timeout
         while not path.exists():
             if time.time() > deadline:
@@ -2228,7 +2641,7 @@ class Context:
             time.sleep(0.2)
 
     def go(self, name: str) -> None:
-        (self.out / "app" / f"go-{name}").write_bytes(b"")
+        (self.apps[-1].out / f"go-{name}").write_bytes(b"")
 
     def record_app(self, status: int, output: str) -> None:
         self.app_status = status

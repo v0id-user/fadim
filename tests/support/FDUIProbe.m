@@ -28,6 +28,8 @@
  *                                     certificates Fadim lists, so the user's keychain is never touched
  *   edit-account                      open the account's editor, as Edit in the Accounts preferences does
  *   select-tab <label>                show the tab with that label in a visible window or sheet
+ *   type-account-field <outlet> <text>  type the text, "\n" for Return, into a field of the account editor
+ *                                     that edit-account opened, replacing what it held (the outlet names the field)
  *   choose-popup <item>               choose the item with that title in the visible pop-up menu that has it
  *   expect-popup <item>               fail unless a visible pop-up menu shows that item as its choice
  *   click-button <title>              press the visible button with that title
@@ -49,6 +51,18 @@
  *   irc-join <#channel>               open the channel the way Join Chat does
  *   irc-query <nick>                  open a private chat
  *   irc-type <chat> <text>            type into the chat's message field and press Return
+ *   type-tab <chat> <text>            type into the chat's message field and press Tab, as for completing a nick
+ *   expect-entry <chat> <text>        fail unless the chat's message field holds exactly the text; put it in
+ *                                     double quotes to keep spaces at its ends
+ *   expect-contact <nick> <online|offline>  fail unless the account's contact for the nick is in that state
+ *   wait-contact <s> <nick> <online|offline>  wait until it is
+ *   add-contact <nick>                add the nick to the contact list's Contacts group, as Add Contact does
+ *   add-bookmark <chat> <autojoin|manual>  bookmark the chat, as Add Bookmark does, and set Automatically Join
+ *                                     as the bookmark's inspector does
+ *   wait-table-text <s> <text>        wait until a table in a visible window has a cell with exactly that text
+ *   choose-table-row <text>           select the row with that cell in a visible window's table, as a click does
+ *   fill-password-prompt <s> <password>  wait for a password prompt, type the password, leave "save" off and
+ *                                     press OK
  *   select <chat>                     show the chat's tab and wait until its view is on screen at its size
  *                                     (it becomes active only if its window is main)
  *   activate <chat>                   show the chat and make it the active chat, as its window does when it is
@@ -155,6 +169,10 @@
 - (void)setActiveChat:(id)chat;
 - (void)chatDidBecomeActive:(id)chat;
 - (CGFloat)lastScrollY;
+- (id)contactController;
+- (id)groupWithUID:(NSString *)uid;
+- (id)bookmarkForChat:(id)chat inGroup:(id)group;
+- (void)addContact:(id)contact toGroup:(id)group;
 - (id)openChat:(id)chat;
 - (NSArray *)containedObjects;
 - (NSString *)UID;
@@ -670,6 +688,29 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		[gTestIdentities addObject:identity];
 	} else if ([command isEqualToString:@"edit-account"]) {
 		[[NSNotificationCenter defaultCenter] postNotificationName:@"AIEditAccount" object:gAccount];
+	} else if ([command isEqualToString:@"type-account-field"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *text = [w[1] stringByReplacingOccurrencesOfString:@"\\n" withString:@"\n"];
+		id field = nil;
+		Class editorClass = objc_getClass("AIEditAccountWindowController");
+		for (NSWindow *window in [NSApp windows]) {
+			id controller = window.windowController;
+			if (window.isVisible && editorClass && [controller isKindOfClass:editorClass]) {
+				field = [[controller valueForKey:@"accountViewController"] valueForKey:w[0]];
+				if (field) [window makeFirstResponder:field];
+				break;
+			}
+		}
+		if ([field isKindOfClass:[NSTextView class]]) {
+			NSTextView *view = field;
+			[view selectAll:nil];
+			[view insertText:text replacementRange:NSMakeRange(0, view.string.length)];
+		} else if ([field isKindOfClass:[NSTextField class]]) {
+			[(NSTextField *)field setStringValue:text];
+			[[NSNotificationCenter defaultCenter] postNotificationName:NSControlTextDidChangeNotification object:field];
+		} else {
+			FDFail([@"no field in the account editor named " stringByAppendingString:w[0]]);
+		}
 	} else if ([command isEqualToString:@"select-tab"]) {
 		for (NSTabView *tabView in FDVisibleViews([NSTabView class])) {
 			for (NSTabViewItem *item in tabView.tabViewItems) {
@@ -764,6 +805,127 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		[[adium interfaceController] setActiveChat:chat];
 		[entry setString:w[1]];
 		[controller sendMessage:nil];
+	} else if ([command isEqualToString:@"type-tab"]) {
+		NSArray *w = FDWords(argument, 1);
+		id chat = FDChat(w[0]);
+		NSTextView *entry = [[[chat chatContainer] messageViewController] textEntryView];
+		if (!entry) { FDFail([@"no message field for " stringByAppendingString:w[0]]); return YES; }
+		[[adium interfaceController] setActiveChat:chat];
+		NSWindow *window = entry.window;
+		[window makeKeyAndOrderFront:nil];
+		[window makeFirstResponder:entry];
+		[entry setString:@""];
+		[entry insertText:w[1] replacementRange:NSMakeRange(0, 0)];
+		// The test app runs behind the user's apps, so the key goes straight to the field the window would give it to.
+		[entry keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+		                               timestamp:[NSProcessInfo processInfo].systemUptime windowNumber:window.windowNumber
+		                                 context:nil characters:@"\t" charactersIgnoringModifiers:@"\t" isARepeat:NO keyCode:48]];
+		NSString *typed = [w[1] copy];
+		FDWaitWithEvents(2, ^BOOL{ return ![entry.string isEqualToString:typed]; });
+	} else if ([command isEqualToString:@"expect-entry"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *expected = w[1];
+		NSRange space = [argument rangeOfString:@" "];
+		NSString *raw = space.location == NSNotFound ? @"" : [argument substringFromIndex:NSMaxRange(space)];
+		if (raw.length >= 2 && [raw hasPrefix:@"\""] && [raw hasSuffix:@"\""]) expected = [raw substringWithRange:NSMakeRange(1, raw.length - 2)];
+		NSString *text = [[[[FDChat(w[0]) chatContainer] messageViewController] textEntryView] string];
+		if (![text isEqualToString:expected]) FDFail([NSString stringWithFormat:@"message field of %@ holds \"%@\", expected \"%@\"", w[0], text, expected]);
+	} else if ([command isEqualToString:@"expect-contact"]) {
+		NSArray *w = FDWords(argument, 1);
+		id contact = [gAccount contactWithUID:w[0]];
+		BOOL online = [[contact valueForKey:@"online"] boolValue];
+		if (online != [w[1] isEqualToString:@"online"]) FDFail([NSString stringWithFormat:@"%@ is %@, expected %@", w[0], online ? @"online" : @"offline", w[1]]);
+	} else if ([command isEqualToString:@"wait-contact"]) {
+		NSArray *w = FDWords(argument, 2);
+		NSString *nick = w[1];
+		BOOL want = [w[2] isEqualToString:@"online"];
+		FDPollProblem([w[0] doubleValue], [NSString stringWithFormat:@"%@ to be %@", nick, w[2]], ^NSString *{
+			BOOL online = [[[gAccount contactWithUID:nick] valueForKey:@"online"] boolValue];
+			return online == want ? nil : [NSString stringWithFormat:@"%@ is %@", nick, online ? @"online" : @"offline"];
+		});
+		return NO;
+	} else if ([command isEqualToString:@"add-contact"]) {
+		id contact = [gAccount contactWithUID:argument];
+		id group = [[FDAdium() contactController] groupWithUID:@"Contacts"];
+		if (!contact || !group) FDFail([@"cannot add contact " stringByAppendingString:argument]);
+		else [gAccount addContact:contact toGroup:group];
+	} else if ([command isEqualToString:@"add-bookmark"]) {
+		NSArray *w = FDWords(argument, 1);
+		id chat = FDChat(w[0]);
+		id group = [[FDAdium() contactController] groupWithUID:@"Bookmarks"];
+		id bookmark = chat && group ? [[FDAdium() contactController] bookmarkForChat:chat inGroup:group] : nil;
+		if (!bookmark) { FDFail([@"cannot bookmark " stringByAppendingString:w[0]]); return YES; }
+		[bookmark setPreference:@([w[1] isEqualToString:@"autojoin"]) forKey:@"Automatically Join" group:@"List Bookmark Settings"];
+	} else if ([command isEqualToString:@"wait-table-text"] || [command isEqualToString:@"choose-table-row"]) {
+		BOOL choose = [command isEqualToString:@"choose-table-row"];
+		NSArray *w = choose ? @[@"0", argument] : FDWords(argument, 1);
+		NSString *text = w[1];
+		NSString *(^find)(void) = ^NSString *{
+			NSUInteger tables = 0;
+			for (NSWindow *window in FDVisibleWindows()) {
+				NSMutableArray *found = [NSMutableArray array];
+				FDCollectViews(window.contentView, [NSTableView class], found);
+				for (NSTableView *table in found) {
+					// Lists (the contact list is an outline) and view-based tables give their rows another way.
+					if ([table isKindOfClass:[NSOutlineView class]]) continue;
+					BOOL cells = [table.dataSource respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)];
+					tables++;
+					for (NSInteger row = 0; row < table.numberOfRows; row++) {
+						for (NSUInteger index = 0; index < table.tableColumns.count; index++) {
+							NSTableColumn *column = table.tableColumns[index];
+							id value = cells ? [table.dataSource tableView:table objectValueForTableColumn:column row:row]
+							                 : [[(NSTableCellView *)[table viewAtColumn:(NSInteger)index row:row makeIfNecessary:YES] textField] stringValue];
+							if (![[value description] isEqualToString:text]) continue;
+							if (choose) {
+								[table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+								[table scrollRowToVisible:row];
+							}
+							return nil;
+						}
+					}
+				}
+			}
+			return [NSString stringWithFormat:@"%lu visible tables, none has \"%@\"", (unsigned long)tables, text];
+		};
+		if (choose) {
+			NSString *problem = find();
+			if (problem) FDFail(problem);
+		} else {
+			FDPollProblem([w[0] doubleValue], [NSString stringWithFormat:@"a table to show \"%@\"", text], find);
+			return NO;
+		}
+	} else if ([command isEqualToString:@"fill-password-prompt"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *password = w[1];
+		Class promptClass = objc_getClass("AIPasswordPromptController");
+		// A prompt answered before may take a moment to close; the next answer is for a new one.
+		static NSHashTable *answered;
+		if (!answered) answered = [NSHashTable weakObjectsHashTable];
+		FDPollProblem([w[0] doubleValue], @"a password prompt", ^NSString *{
+			for (NSWindow *window in FDVisibleWindows()) {
+				id controller = window.windowController;
+				if (!promptClass || ![controller isKindOfClass:promptClass] || [answered containsObject:window]) continue;
+				NSTextField *field = [controller valueForKey:@"textField_password"];
+				NSButton *save = [controller valueForKey:@"checkBox_savePassword"];
+				// Not every prompt's nib connects button_OK; the button the user presses is the one titled OK.
+				NSMutableArray *buttons = [NSMutableArray array];
+				FDCollectViews(window.contentView, [NSButton class], buttons);
+				NSButton *ok = nil;
+				for (NSButton *button in buttons) if ([button.title isEqualToString:@"OK"]) ok = button;
+				if (!field || !ok) return @"it has no password field or no OK button";
+				[window makeFirstResponder:field];
+				field.stringValue = password;
+				[[NSNotificationCenter defaultCenter] postNotificationName:NSControlTextDidChangeNotification object:field];
+				if (save.state == NSControlStateValueOn) [save performClick:nil];
+				if (!ok.enabled) return @"its OK button stays disabled";
+				FDReport([NSString stringWithFormat:@"password prompt \"%@\" answered", window.title]);
+				[answered addObject:window];
+				[ok performClick:nil];
+				return nil;
+			}
+			return @"none is open";
+		});
+		return NO;
 	} else if ([command isEqualToString:@"select"] || [command isEqualToString:@"activate"]) {
 		id chat = FDChat(argument);
 		if (!chat) { FDFail([@"no chat " stringByAppendingString:argument]); return YES; }
