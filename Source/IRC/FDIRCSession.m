@@ -25,6 +25,8 @@ static const NSTimeInterval FDReadyWait = 15.0;
 static const NSTimeInterval FDPingAfterIdle = 90.0;
 static const NSTimeInterval FDPingTimeout = 60.0;
 static const NSUInteger FDRecentMessageIDs = 4000;
+// Pages of missed history fetched for one conversation after a reconnect, at the server's limit each.
+static const NSUInteger FDHistoryPageLimit = 50;
 
 @implementation FDIRCSessionConfiguration
 - (instancetype)init
@@ -121,6 +123,9 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 @property (nonatomic, copy) NSArray<NSString *> *params;
 @property (nonatomic, copy, nullable) NSString *parent;
 @property (nonatomic, strong) NSMutableArray<FDIRCMessage *> *messages;
+/// For replayed history: how many messages the batch held, and the time of the last.
+@property (nonatomic) NSUInteger count;
+@property (nonatomic, nullable) NSDate *lastTime;
 @end
 @implementation FDIRCBatch
 @end
@@ -182,6 +187,10 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	NSMutableArray<NSString *> *_pendingEchoes;
 	NSMutableArray<NSDate *> *_ctcpReplyTimes;
 	NSMutableSet<NSString *> *_historyRequested;
+	// Conversations whose missed history is being fetched page by page: where the last page began, and
+	// how many pages were asked for.
+	NSMutableDictionary<NSString *, NSDate *> *_historyPageStart;
+	NSMutableDictionary<NSString *, NSNumber *> *_historyPages;
 	BOOL _quitting;
 	BOOL _closed;
 }
@@ -213,6 +222,8 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 		_pendingEchoes = [NSMutableArray array];
 		_ctcpReplyTimes = [NSMutableArray array];
 		_historyRequested = [NSMutableSet set];
+		_historyPageStart = [NSMutableDictionary dictionary];
+		_historyPages = [NSMutableDictionary dictionary];
 	}
 	return self;
 }
@@ -960,10 +971,35 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	// time, start a millisecond earlier and let isDuplicate: skip just those.
 	if (since && [self lastSeenMessageIDsForConversation:conversation].count) since = [since dateByAddingTimeInterval:-0.001];
 	if (since) {
+		_historyPageStart[key] = since;
+		_historyPages[key] = @1;
 		[self sendCommand:@"CHATHISTORY" params:@[@"AFTER", conversation, [@"timestamp=" stringByAppendingString:[FDIRCMessage serverTimeFromDate:since]], limit]];
 	} else {
 		[self sendCommand:@"CHATHISTORY" params:@[@"LATEST", conversation, @"*", @"50"]];
 	}
+}
+
+/// A page of missed history as long as the limit may not hold all of it: ask for what follows its last
+/// message, until a page comes back short. Without this, everything past the first page was never shown.
+- (void)continueHistoryAfterBatch:(FDIRCBatch *)batch
+{
+	NSString *target = batch.params.firstObject;
+	NSString *key = target ? [self foldCase:target] : nil;
+	NSDate *start = key ? _historyPageStart[key] : nil;
+	if (!start) return;
+	NSUInteger pages = _historyPages[key].unsignedIntegerValue;
+	if (batch.count < [self historyLimit] || !batch.lastTime || [batch.lastTime compare:start] != NSOrderedDescending ||
+	    pages >= FDHistoryPageLimit) {
+		[_historyPageStart removeObjectForKey:key];
+		[_historyPages removeObjectForKey:key];
+		return;
+	}
+	_historyPageStart[key] = batch.lastTime;
+	_historyPages[key] = @(pages + 1);
+	// A millisecond before the last message, so others sharing its time come too; isDuplicate: skips what was shown.
+	NSDate *from = [batch.lastTime dateByAddingTimeInterval:-0.001];
+	[self sendCommand:@"CHATHISTORY" params:@[@"AFTER", target, [@"timestamp=" stringByAppendingString:[FDIRCMessage serverTimeFromDate:from]],
+	                                          [NSString stringWithFormat:@"%lu", (unsigned long)[self historyLimit]]]];
 }
 
 - (void)requestPrivateHistory
@@ -1043,6 +1079,10 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 
 	NSString *batchReference = message.tags[@"batch"];
 	FDIRCBatch *batch = batchReference ? _batches[batchReference] : nil;
+	if ([batch.type isEqualToString:@"chathistory"] || [batch.type isEqualToString:@"draft/chathistory"]) {
+		batch.count++;
+		if (message.serverTime) batch.lastTime = message.serverTime;
+	}
 	if (batch && [batch.type isEqualToString:@"draft/multiline"] && ([message.command isEqualToString:@"PRIVMSG"] || [message.command isEqualToString:@"NOTICE"])) {
 		[batch.messages addObject:message];
 		return;
@@ -1626,6 +1666,9 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 		}
 		[_batches removeObjectForKey:name];
 		if (!_batches.count) [_historyCutoffs removeAllObjects];
+		if ([batch.type isEqualToString:@"chathistory"] || [batch.type isEqualToString:@"draft/chathistory"]) {
+			[self continueHistoryAfterBatch:batch];
+		}
 	}
 }
 

@@ -361,6 +361,52 @@ FD_TEST(replayKeepsMessagesThatShareTheLastSeenMillisecond)
 	FDExpectEqualObjects(recorder.messages[0].text, @"same millisecond, missed");
 }
 
+/// Feed a chathistory batch of messages numbered from first to last, one second apart from 00:01:00.
+static void FeedHistoryPage(FDIRCSession *session, NSString *name, NSUInteger first, NSUInteger last)
+{
+	[session handleLine:[NSString stringWithFormat:@":srv BATCH +%@ chathistory #fadim", name]];
+	for (NSUInteger n = first; n <= last; n++) {
+		[session handleLine:[NSString stringWithFormat:@"@batch=%@;time=2024-01-01T00:%02lu:%02lu.000Z;msgid=m%lu :alice!a@h PRIVMSG #fadim :line %lu",
+		                                               name, (unsigned long)(1 + n / 60), (unsigned long)(n % 60), (unsigned long)n, (unsigned long)n]];
+	}
+	[session handleLine:[NSString stringWithFormat:@":srv BATCH -%@", name]];
+}
+
+FD_TEST(missedHistoryIsFetchedPageByPageUntilAPageComesBackShort)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	recorder.updatesLastSeen = YES;
+	FDIRCSession *session = RegisteredSession(recorder, @"batch server-time message-tags chathistory");
+	recorder.lastSeen[@"#fadim"] = [FDIRCMessage dateFromServerTime:@"2024-01-01T00:00:30.000Z"];
+	[session handleLine:@":me!me@h JOIN #fadim"];
+	[session handleLine:@":srv 366 me #fadim :End of NAMES"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"CHATHISTORY AFTER #fadim timestamp=2024-01-01T00:00:30.000Z 100");
+
+	// A full page: what follows its last message is asked for, from a millisecond before it.
+	FeedHistoryPage(session, @"p1", 1, 100);
+	FDExpectEqualObjects(recorder.sent.lastObject, @"CHATHISTORY AFTER #fadim timestamp=2024-01-01T00:02:39.999Z 100");
+	NSUInteger requests = recorder.sent.count;
+
+	// The next page repeats the last message shown; it is dropped, and a short page ends the fetch.
+	FeedHistoryPage(session, @"p2", 100, 130);
+	FDExpectEqual(recorder.sent.count, requests);
+	FDExpectEqual(recorder.messages.count, 130);
+	FDExpectEqualObjects(recorder.messages.lastObject.text, @"line 130");
+	for (NSUInteger n = 0; n < recorder.messages.count; n++) FDExpectEqualObjects(recorder.messages[n].text, ([NSString stringWithFormat:@"line %lu", (unsigned long)n + 1]));
+}
+
+FD_TEST(theFirstHistoryOfAConversationIsNotPaged)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"batch server-time message-tags chathistory");
+	[session handleLine:@":me!me@h JOIN #fadim"];
+	[session handleLine:@":srv 366 me #fadim :End of NAMES"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"CHATHISTORY LATEST #fadim * 50");
+	NSUInteger requests = recorder.sent.count;
+	FeedHistoryPage(session, @"p1", 1, 50);
+	FDExpectEqual(recorder.sent.count, requests);
+}
+
 FD_TEST(bouncerReplayWithoutBatchIsHistory)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];
