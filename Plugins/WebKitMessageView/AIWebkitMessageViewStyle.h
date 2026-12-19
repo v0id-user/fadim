@@ -15,6 +15,9 @@
  */
 
 
+/// The text of the comment that precedes each group of messages in the page.
+#define FDMessageGroupMarker @"fadim-group"
+
 @class AIChat, AIContentObject;
 
 /*!
@@ -186,8 +189,13 @@ typedef enum {
 
 /*!
  *	@brief Returns the BOM script for appending content
+ *
+ *	A message that starts a new group in the page (one not added to the group before it, and not replacing
+ *	the last message) is preceded by the comment FDMessageGroupMarker, so the oldest groups can be removed
+ *	whatever the style's markup. startsGroup, if not NULL, says whether this one does. leadingHTML, if any,
+ *	goes at the start of the message's own HTML, after that comment.
  */
-- (NSString *)scriptForAppendingContent:(AIContentObject *)content similar:(BOOL)contentIsSimilar willAddMoreContentObjects:(BOOL)willAddMoreContentObjects replaceLastContent:(BOOL)replaceLastContent;
+- (NSString *)scriptForAppendingContent:(AIContentObject *)content similar:(BOOL)contentIsSimilar willAddMoreContentObjects:(BOOL)willAddMoreContentObjects replaceLastContent:(BOOL)replaceLastContent leadingHTML:(NSString *)leadingHTML startsGroup:(BOOL *)startsGroup;
 
 /*!
  *	@brief Returns the BOM script for changing the view's variant to the active variant

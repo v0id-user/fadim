@@ -588,7 +588,7 @@ static void FDUseMessageViewURLsForImages(NSMutableString *html)
 }
 
 #pragma mark Scripts
-- (NSString *)scriptForAppendingContent:(AIContentObject *)content similar:(BOOL)contentIsSimilar willAddMoreContentObjects:(BOOL)willAddMoreContentObjects replaceLastContent:(BOOL)replaceLastContent
+- (NSString *)scriptForAppendingContent:(AIContentObject *)content similar:(BOOL)contentIsSimilar willAddMoreContentObjects:(BOOL)willAddMoreContentObjects replaceLastContent:(BOOL)replaceLastContent leadingHTML:(NSString *)leadingHTML startsGroup:(BOOL *)startsGroup
 {
 	NSMutableString	*newHTML;
 	NSString		*script;
@@ -600,11 +600,13 @@ static void FDUseMessageViewURLsForImages(NSMutableString *html)
 	newHTML = [[[self completedTemplateForContent:content similar:contentIsSimilar] mutableCopy] autorelease];
 	
 	//BOM scripts vary by style version
+	BOOL nextInGroup = contentIsSimilar;
 	if (!usingCustomTemplateHTML && styleVersion >= 4) {
 		/* If we're using the built-in template HTML, we know that it supports our most modern scripts */
-		if (replaceLastContent)
+		if (replaceLastContent) {
 			script = REPLACE_LAST_MESSAGE;
-		else if (willAddMoreContentObjects) {
+			nextInGroup = YES;
+		} else if (willAddMoreContentObjects) {
 			script = (contentIsSimilar ? APPEND_NEXT_MESSAGE_NO_SCROLL : APPEND_MESSAGE_NO_SCROLL);
 		} else {
 			script = (contentIsSimilar ? APPEND_NEXT_MESSAGE : APPEND_MESSAGE);
@@ -625,11 +627,16 @@ static void FDUseMessageViewURLsForImages(NSMutableString *html)
 			 * with a APPEND_NEXT_MESSAGE_WITH_SCROLL script which assumes one exists.
 			 */
 			script = APPEND_MESSAGE_WITH_SCROLL;
+			nextInGroup = NO;
 		} else {
 			script = (contentIsSimilar ? APPEND_NEXT_MESSAGE_WITH_SCROLL : APPEND_MESSAGE_WITH_SCROLL);
 		}
 	}
-	
+
+	if (leadingHTML.length) [newHTML insertString:leadingHTML atIndex:0];
+	if (!nextInGroup) [newHTML insertString:@"<!--" FDMessageGroupMarker @"-->" atIndex:0];
+	if (startsGroup) *startsGroup = !nextInGroup;
+
 	return [NSString stringWithFormat:script, [self _escapeStringForPassingToScript:newHTML]]; 
 }
 

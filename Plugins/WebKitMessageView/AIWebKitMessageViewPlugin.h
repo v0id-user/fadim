@@ -95,6 +95,11 @@ typedef enum {
  */
 #define KEY_WEBKIT_USE_REGULAR_PREFERENCES		@"Use Regular Chat Preferences"
 
+/*!
+ * @brief How many messages a message view keeps; older ones leave the view. 0 keeps them all.
+ */
+#define KEY_WEBKIT_SCROLLBACK_LIMIT				@"Scrollback Limit"
+
 #define NEW_CONTENT_RETRY_DELAY					0.01 
 #define MAX_CONSECUTIVE_MESSAGES				100
 

@@ -35,7 +35,14 @@
 	AIContentObject				*previousContent;
 	NSUInteger					consecutiveContentCount;
 	NSMutableArray				*contentQueue;
-	NSMutableArray				*storedContentObjects;
+	NSMutableArray				*storedContentObjects;	// What the page shows, oldest first, to draw it again
+	NSMutableArray				*shownGroupSizes;		// How many of those each group in the page holds
+	NSUInteger					replayRemaining;		// Stored messages still to be drawn again
+	NSMutableArray				*replayMarks;			// Marks other than mentions, by the message they precede
+	AIContentObject				*lastFocusContent;
+	BOOL						restoreReadingPosition;
+	BOOL						scrollToReadingPositionAfterBatch;
+	CGFloat						readingPosition;
 	BOOL						webViewIsReady;
 	BOOL						documentIsReady;	// Is DOM ready?
 	NSMutableString				*pendingScript;		// Runs, in order, once the page is ready

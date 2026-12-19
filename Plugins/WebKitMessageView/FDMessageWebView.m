@@ -15,22 +15,61 @@ NSString *FDJavaScriptString(NSString *string)
 
 // Runs in the page, where message styles expect window.client. Styles are trusted the way any installed
 // code is, so nothing posted here can reach the network: it logs, notes that the page loaded, and reports
-// where marks go and how far the page is scrolled.
+// how far the page is scrolled and where its marks are.
+//
+// A mark is a comment, <!--fadim-mark N-->, at the start of the message it marks; it is where the first
+// element after it starts. A mark whose comment left the page went with its message.
 static NSString * const FDPageScript = @""
 "(function () {\n"
 "  'use strict';\n"
 "  var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fadim;\n"
 "  function post(message) { if (handler) { try { handler.postMessage(message); } catch (e) {} } }\n"
-"  var jumpY = -1, pending = false;\n"
+"  var jumpY = -1, pending = false, lastReport = 0, marks = new Map();\n"
+"  function waiting(node) { return !!(window.coalescedHTML && node.getRootNode() === window.coalescedHTML.fragment); }\n"
+"  function markY(comment) {\n"
+"    for (var n = comment.nextSibling; n; n = n.nextSibling)\n"
+"      if (n.nodeType === Node.ELEMENT_NODE && n.id !== 'insert') return n.getBoundingClientRect().top + window.scrollY;\n"
+"    for (var p = comment.previousSibling; p; p = p.previousSibling)\n"
+"      if (p.nodeType === Node.ELEMENT_NODE) return p.getBoundingClientRect().bottom + window.scrollY;\n"
+"    return comment.parentNode.getBoundingClientRect().top + window.scrollY;\n"
+"  }\n"
 "  function report() {\n"
 "    pending = false;\n"
-"    var body = document.body, root = document.documentElement;\n"
+"    lastReport = Date.now();\n"
+"    var body = document.body, root = document.documentElement, placed = {}, gone = [];\n"
+"    marks.forEach(function (comment, token) {\n"
+"      if (comment.isConnected) placed[token] = markY(comment);\n"
+"      else if (!waiting(comment)) { gone.push(token); marks.delete(token); }\n"
+"    });\n"
 "    post({type: 'scroll', y: window.scrollY, view: window.innerHeight, jumped: window.scrollY === jumpY,\n"
-"          height: Math.max(body ? body.scrollHeight : 0, root ? root.scrollHeight : 0)});\n"
+"          height: Math.max(body ? body.scrollHeight : 0, root ? root.scrollHeight : 0), marks: placed, gone: gone});\n"
 "  }\n"
-"  function later() { if (!pending) { pending = true; window.requestAnimationFrame(report); } }\n"
+"  // At most one report every 50 ms. A timer, not an animation frame: a view behind other windows draws\n"
+"  // no frames, and its last report is where the view goes back to if its process ends.\n"
+"  function later() {\n"
+"    var wait = 50 - (Date.now() - lastReport);\n"
+"    if (wait <= 0) report();\n"
+"    else if (!pending) { pending = true; window.setTimeout(report, wait); }\n"
+"  }\n"
 "  window.__fadimReport = report;\n"
-"  window.__fadimMark = function (token) { post({type: 'mark', token: token, y: document.body ? document.body.scrollHeight : 0}); };\n"
+"  // The comments are in the message just appended: at the end of the messages waiting to be grouped, or\n"
+"  // else of the page, after its last group starts.\n"
+"  window.__fadimPlace = function (tokens) {\n"
+"    var want = new Map(tokens.map(function (t) { return ['fadim-mark ' + t, t]; }));\n"
+"    var chat = document.getElementById('Chat');\n"
+"    [window.coalescedHTML && window.coalescedHTML.fragment, chat].forEach(function (root) {\n"
+"      if (!root || !want.size) return;\n"
+"      var last = root; while (last.lastChild) last = last.lastChild;\n"
+"      var walker = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);\n"
+"      walker.currentNode = last;\n"
+"      for (var node = last.nodeType === Node.COMMENT_NODE ? last : walker.previousNode(); node && want.size; node = walker.previousNode()) {\n"
+"        if (want.has(node.data)) { marks.set(want.get(node.data), node); want.delete(node.data); }\n"
+"        else if (root === chat && node.data === 'fadim-group') break;\n"
+"      }\n"
+"    });\n"
+"    later();\n"
+"  };\n"
+"  window.__fadimForget = function (tokens) { tokens.forEach(function (t) { marks.delete(t); }); };\n"
 "  window.__fadimJumpTo = function (y) { window.scrollTo(0, y); jumpY = window.scrollY; report(); };\n"
 "  window.__fadimScroll = function (how) {\n"
 "    var page = Math.max(40, window.innerHeight - 40);\n"
@@ -52,7 +91,13 @@ static NSString * const FDPageScript = @""
 "    },\n"
 "    $_setDocumentReady: function () { post({type: 'ready'}); }\n"
 "  };\n"
-"  document.addEventListener('DOMContentLoaded', function () { post({type: 'ready'}); report(); }, false);\n"
+"  document.addEventListener('DOMContentLoaded', function () {\n"
+"    post({type: 'ready'});\n"
+"    report();\n"
+"    // Marks move when anything above them changes size: an image loading, lines wrapping again.\n"
+"    var chat = document.getElementById('Chat');\n"
+"    if (chat && window.ResizeObserver) new ResizeObserver(later).observe(chat);\n"
+"  }, false);\n"
 "})();\n";
 
 // Runs in a world of its own, out of reach of the page's scripts, and tells Fadim which image a context
@@ -161,11 +206,15 @@ static WKContentWorld *FDBridgeWorld(void)
 
 @implementation FDMessageWebView {
 	FDMarksView *_marksView;
-	NSMutableArray<NSDictionary *> *_marks;
-	NSMutableDictionary<NSNumber *, NSDictionary *> *_pendingMarks;
+	NSMutableArray<NSMutableDictionary *> *_marks;
+	NSMutableArray<NSNumber *> *_waitingMarks, *_placingMarks;
 	NSInteger _nextMarkToken;
 	CGFloat _scrollY, _contentHeight, _viewHeight;
-	CGFloat _currentMark;
+	NSNumber *_currentMarkToken;
+	// The page now loading or shown. Word from a page before it (a late "ready" or finished load from a page
+	// whose process just ended) is not about this one.
+	WKNavigation *_pageNavigation;
+	NSURL *_pageURL;
 	NSURL *_contextImageURL;
 	BOOL _editingTopic;
 }
@@ -194,8 +243,8 @@ static WKContentWorld *FDBridgeWorld(void)
 		_allowsDragAndDrop = YES;
 		_shouldForwardEvents = YES;
 		_marks = [NSMutableArray array];
-		_pendingMarks = [NSMutableDictionary dictionary];
-		_currentMark = -1;
+		_waitingMarks = [NSMutableArray array];
+		_placingMarks = [NSMutableArray array];
 
 		FDScriptMessageProxy *proxy = [[FDScriptMessageProxy alloc] init];
 		proxy.webView = self;
@@ -302,6 +351,7 @@ static void FDSetPreference(WKPreferences *preferences, NSString *selectorName, 
 	NSString *type = body[@"type"];
 	if (![type isKindOfClass:[NSString class]] || !message.frameInfo.isMainFrame) return;
 	BOOL fromBridge = [message.world isEqual:FDBridgeWorld()];
+	if (!_pageURL || ![message.frameInfo.request.URL isEqual:_pageURL]) return;
 
 	if ([type isEqualToString:@"ready"]) {
 		[self.messageDelegate messageWebViewDocumentIsReady:self];
@@ -309,16 +359,18 @@ static void FDSetPreference(WKPreferences *preferences, NSString *selectorName, 
 		_scrollY = [body[@"y"] doubleValue];
 		_contentHeight = [body[@"height"] doubleValue];
 		_viewHeight = [body[@"view"] doubleValue];
-		if (![body[@"jumped"] boolValue]) _currentMark = -1;
-		[self updateMarksView];
-	} else if ([type isEqualToString:@"mark"]) {
-		NSNumber *token = body[@"token"];
-		NSDictionary *pending = [token isKindOfClass:[NSNumber class]] ? _pendingMarks[token] : nil;
-		if (!pending) return;
-		[_pendingMarks removeObjectForKey:token];
-		NSMutableDictionary *mark = [pending mutableCopy];
-		mark[@"y"] = @(MAX(0, [body[@"y"] doubleValue]));
-		[_marks addObject:mark];
+		if (![body[@"jumped"] boolValue]) _currentMarkToken = nil;
+		NSDictionary *placed = [body[@"marks"] isKindOfClass:[NSDictionary class]] ? body[@"marks"] : nil;
+		NSArray *gone = [body[@"gone"] isKindOfClass:[NSArray class]] ? body[@"gone"] : nil;
+		NSMutableIndexSet *removed = [NSMutableIndexSet indexSet];
+		[_marks enumerateObjectsUsingBlock:^(NSMutableDictionary *mark, NSUInteger index, BOOL *stop) {
+			NSNumber *token = mark[@"token"];
+			id y = placed[token.stringValue];
+			if ([gone containsObject:token]) [removed addIndex:index];
+			else if ([y isKindOfClass:[NSNumber class]]) { mark[@"y"] = y; mark[@"placed"] = @YES; }
+			else if (![mark[@"placed"] boolValue]) mark[@"y"] = @(self->_contentHeight);
+		}];
+		[_marks removeObjectsAtIndexes:removed];
 		[self updateMarksView];
 	} else if ([type isEqualToString:@"log"]) {
 		NSLog(@"%@", body[@"text"]);
@@ -335,34 +387,51 @@ static void FDSetPreference(WKPreferences *preferences, NSString *selectorName, 
 
 #pragma mark Marks
 
-- (NSString *)scriptForMarkWithIdentifier:(NSString *)identifier color:(NSColor *)color
-{
-	NSNumber *token = @(++_nextMarkToken);
-	NSMutableDictionary *mark = [NSMutableDictionary dictionary];
-	if (identifier) mark[@"identifier"] = identifier;
-	if (color) mark[@"color"] = color;
-	_pendingMarks[token] = mark;
-	return [NSString stringWithFormat:@"window.__fadimMark && __fadimMark(%@);", token];
-}
-
 - (void)addMarkWithIdentifier:(NSString *)identifier color:(NSColor *)color
 {
-	[self runScript:[self scriptForMarkWithIdentifier:identifier color:color]];
+	NSNumber *token = @(++_nextMarkToken);
+	NSMutableDictionary *mark = [NSMutableDictionary dictionaryWithObjectsAndKeys:token, @"token", @(_contentHeight), @"y", nil];
+	if (identifier) mark[@"identifier"] = identifier;
+	if (color) mark[@"color"] = color;
+	[_marks addObject:mark];
+	[_waitingMarks addObject:token];
+	[self updateMarksView];
+}
+
+- (NSString *)markCommentsForNextMessage
+{
+	NSMutableString *comments = [NSMutableString string];
+	for (NSNumber *token in _waitingMarks) [comments appendFormat:@"<!--fadim-mark %@-->", token];
+	[_placingMarks addObjectsFromArray:_waitingMarks];
+	[_waitingMarks removeAllObjects];
+	return comments;
+}
+
+- (NSString *)scriptForPlacingMarks
+{
+	if (!_placingMarks.count) return nil;
+	NSString *script = [NSString stringWithFormat:@"window.__fadimPlace && __fadimPlace([%@]);", [_placingMarks componentsJoinedByString:@","]];
+	[_placingMarks removeAllObjects];
+	return script;
 }
 
 - (void)removeMarkWithIdentifier:(NSString *)identifier
 {
+	NSArray *tokens = [[_marks filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"identifier == %@", identifier]] valueForKey:@"token"];
+	if (!tokens.count) return;
 	[_marks filterUsingPredicate:[NSPredicate predicateWithFormat:@"identifier != %@", identifier]];
-	for (NSNumber *token in _pendingMarks.allKeys)
-		if ([_pendingMarks[token][@"identifier"] isEqual:identifier]) [_pendingMarks removeObjectForKey:token];
+	[_waitingMarks removeObjectsInArray:tokens];
+	[_placingMarks removeObjectsInArray:tokens];
+	[self runScript:[NSString stringWithFormat:@"window.__fadimForget && __fadimForget([%@]);", [tokens componentsJoinedByString:@","]]];
 	[self updateMarksView];
 }
 
 - (void)removeAllMarks
 {
 	[_marks removeAllObjects];
-	[_pendingMarks removeAllObjects];
-	_currentMark = -1;
+	[_waitingMarks removeAllObjects];
+	[_placingMarks removeAllObjects];
+	_currentMarkToken = nil;
 	[self updateMarksView];
 }
 
@@ -374,16 +443,21 @@ static void FDSetPreference(WKPreferences *preferences, NSString *selectorName, 
 	_marksView.needsDisplay = YES;
 }
 
+- (CGFloat)lastScrollY { return _scrollY; }
+- (CGFloat)lastContentHeight { return _contentHeight; }
+- (CGFloat)lastViewHeight { return _viewHeight; }
+
 - (NSArray<NSNumber *> *)markLocations
 {
-	return [_marks valueForKey:@"y"];
+	return [[_marks valueForKey:@"y"] sortedArrayUsingSelector:@selector(compare:)];
 }
 
 /// Where the reader is, as JVMarkedScroller measured it: the mark last jumped to, or the scroller's
 /// proportion of the whole page.
 - (CGFloat)currentPosition
 {
-	if (_currentMark >= 0) return _currentMark;
+	for (NSDictionary *mark in _marks)
+		if (_currentMarkToken && [mark[@"token"] isEqual:_currentMarkToken]) return [mark[@"y"] doubleValue];
 	CGFloat scrollable = _contentHeight - _viewHeight;
 	return scrollable > 0 ? (_scrollY / scrollable) * _contentHeight : 0;
 }
@@ -404,9 +478,9 @@ static void FDSetPreference(WKPreferences *preferences, NSString *selectorName, 
 - (void)jumpToMark:(NSDictionary *)mark
 {
 	if (!mark) return;
-	_currentMark = [mark[@"y"] doubleValue];
+	_currentMarkToken = mark[@"token"];
 	// The mark goes to the middle of the view, as the scroller centered its knob on it.
-	[self runScript:[NSString stringWithFormat:@"window.__fadimJumpTo && __fadimJumpTo(%f);", _currentMark - _viewHeight / 2]];
+	[self runScript:[NSString stringWithFormat:@"window.__fadimJumpTo && __fadimJumpTo(%f);", [mark[@"y"] doubleValue] - _viewHeight / 2]];
 }
 
 - (BOOL)previousMarkExists { return [self nearestMarkBefore:YES] != nil; }
@@ -594,14 +668,24 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler
 	}
 }
 
+- (WKNavigation *)loadRequest:(NSURLRequest *)request
+{
+	_pageURL = request.URL;
+	_pageNavigation = [super loadRequest:request];
+	return _pageNavigation;
+}
+
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation
 {
+	if (navigation != _pageNavigation) return;
 	[self.messageDelegate messageWebViewDidFinishLoading:self];
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView
 {
 	NSLog(@"Message view: the web content process ended; reloading the view");
+	_pageNavigation = nil;
+	_pageURL = nil;
 	[self removeAllMarks];
 	[self.messageDelegate messageWebViewContentProcessDidTerminate:self];
 }

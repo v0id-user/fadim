@@ -56,11 +56,17 @@ NSString *FDJavaScriptString(NSString * _Nullable string);
 - (void)runScript:(NSString *)script;
 
 #pragma mark Marks
-/// A script that records a mark at the end of the page as it is when the script runs. Run it just before
-/// the script that appends the message the mark is for. The color may be nil for a plain mark.
-- (NSString *)scriptForMarkWithIdentifier:(nullable NSString *)identifier color:(nullable NSColor *)color;
-/// Records a mark at the end of the page now.
+/// Adds a mark where the next message drawn starts; until that message comes it stands at the end of the
+/// page. The color may be nil for a plain mark.
+///
+/// A mark is anchored by a comment at the start of its message's HTML, so it stays with the message
+/// when the page is resized, its lines wrap again or older messages leave the top, and goes with it.
 - (void)addMarkWithIdentifier:(nullable NSString *)identifier color:(nullable NSColor *)color;
+/// The comments that anchor the marks waiting for a message, to begin that message's HTML (empty if none).
+/// The marks are then placed: run scriptForPlacingMarks after the script that appends the message.
+- (NSString *)markCommentsForNextMessage;
+/// Finds the comments given out by the last markCommentsForNextMessage in the page; nil if there were none.
+- (nullable NSString *)scriptForPlacingMarks;
 - (void)removeMarkWithIdentifier:(NSString *)identifier;
 - (void)removeAllMarks;
 @property (nonatomic, readonly) BOOL previousMarkExists;
@@ -69,8 +75,14 @@ NSString *FDJavaScriptString(NSString * _Nullable string);
 - (void)jumpToPreviousMark;
 - (void)jumpToNextMark;
 - (void)jumpToFocusMark;
-/// The marks as y positions in the page, for tests.
+/// The marks as y positions in the page, top to bottom, as the page last reported them; for tests.
 @property (nonatomic, readonly) NSArray<NSNumber *> *markLocations;
+
+/// Where the page was last scrolled, how tall it was and how much of it showed, as it last reported;
+/// they outlive the page's process.
+@property (nonatomic, readonly) CGFloat lastScrollY;
+@property (nonatomic, readonly) CGFloat lastContentHeight;
+@property (nonatomic, readonly) CGFloat lastViewHeight;
 
 /// Scrolls the transcript, for keys pressed in the entry field.
 - (void)pageUp:(nullable id)sender;

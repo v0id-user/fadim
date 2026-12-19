@@ -90,6 +90,12 @@
 
 static NSArray *draggedTypes = nil;
 
+/// Runs a statement for each node matching a selector, in the page and among messages still waiting to be
+/// grouped (the template's coalescedHTML holds them for a moment before they join the page).
+static NSString * const FDEveryMessageScript =
+	@"var roots = [document]; if (window.coalescedHTML && coalescedHTML.fragment) roots.push(coalescedHTML.fragment);"
+	@"roots.forEach(function (root) { root.querySelectorAll(%@).forEach(function (n) { %@ }); });";
+
 @implementation AIWebKitMessageViewController
 
 + (AIWebKitMessageViewController *)messageDisplayControllerForChat:(AIChat *)inChat withPlugin:(AIWebKitMessageViewPlugin *)inPlugin
@@ -109,7 +115,9 @@ static NSArray *draggedTypes = nil;
 		objectIconPathDict = [[NSMutableDictionary alloc] init];
 		objectsWithUserIconsArray = [[NSMutableArray alloc] init];
 		shouldReflectPreferenceChanges = NO;
-		storedContentObjects = nil;
+		storedContentObjects = [[NSMutableArray alloc] init];
+		shownGroupSizes = [[NSMutableArray alloc] init];
+		replayMarks = [[NSMutableArray alloc] init];
 		/* If we receive content before gaining focus, we'll want to know the first content received is the first to be
 		 * classed as such.
 		 */
@@ -192,6 +200,9 @@ static NSArray *draggedTypes = nil;
 	//Cleanup content processing
 	[contentQueue release]; contentQueue = nil;
 	[storedContentObjects release]; storedContentObjects = nil;
+	[shownGroupSizes release]; shownGroupSizes = nil;
+	[replayMarks release]; replayMarks = nil;
+	[lastFocusContent release]; lastFocusContent = nil;
 	[previousContent release]; previousContent = nil;
 
 	//Release the chat
@@ -207,15 +218,6 @@ static NSArray *draggedTypes = nil;
 - (void)setShouldReflectPreferenceChanges:(BOOL)inValue
 {
 	shouldReflectPreferenceChanges = inValue;
-
-	//We'll want to start storing content objects if we're needing to reflect preference changes
-	if (shouldReflectPreferenceChanges) {
-		if (!storedContentObjects) {
-			storedContentObjects = [[NSMutableArray alloc] init];
-		}
-	} else {
-		[storedContentObjects release]; storedContentObjects = nil;
-	}
 }
 
 - (void)adiumPrint:(id)sender
@@ -483,38 +485,134 @@ static NSArray *draggedTypes = nil;
 	[pendingScript setString:@""];
 	[webView removeAllMarks];
 
+	//The new page starts with no groups; drawing the kept messages again makes the same ones
+	[shownGroupSizes removeAllObjects];
+	consecutiveContentCount = 0;
+	[lastFocusContent release]; lastFocusContent = nil;
+
 	//The page comes through the message view's own scheme, which serves it with a policy that blocks network loads
 	[webView loadRequest:[NSURLRequest requestWithURL:[[FDMessageViewResources sharedResources] URLForPageWithHTML:[messageStyle baseTemplateForChat:chat]]]];
 
+	//Keep the objects waiting to be added, to append them after the topic and the messages drawn again
+	NSArray *currentContentQueue = [[contentQueue copy] autorelease];
+	[contentQueue removeAllObjects];
+
 	if(chat.isGroupChat && chat.supportsTopic) {
-		// Force a topic update, so we set our topic appropriately.
+		// Force a topic update, so we set our topic appropriately. It goes first, as it did when the chat
+		// opened: the header's height decides where every message, and every mark, lies.
 		[self updateTopic];
 	}
 	
 	if (reprocessContent) {
-		NSArray	*currentContentQueue;
-		
-		//Keep the array of objects waiting to be added, if necessary, to append them after our currently displayed ones
-		currentContentQueue = ([contentQueue count] ?
-							   [contentQueue copy] :
-							   nil);
-
-		//Start from an empty content queue
-		[contentQueue removeAllObjects];
-
-		//Add our stored content objects to the content queue
+		//Add our stored content objects to the content queue; the topic before them is drawn again too
 		[contentQueue addObjectsFromArray:storedContentObjects];
+		replayRemaining = contentQueue.count;
 		[storedContentObjects removeAllObjects];
-
-		//Add the old content queue back in if necessary
-		if (currentContentQueue) {
-			[contentQueue addObjectsFromArray:currentContentQueue];
-			[currentContentQueue release];
-		}
+		if (!replayRemaining) [self _finishReplay];
 
 		//We're still holding onto the previousContent from before, which is no longer accurate. Release it.
 		[previousContent release]; previousContent = nil;
+	} else {
+		[storedContentObjects removeAllObjects];
+		[replayMarks removeAllObjects];
+		replayRemaining = 0;
+		restoreReadingPosition = NO;
+		scrollToReadingPositionAfterBatch = NO;
 	}
+
+	//Add the old content queue back in
+	[contentQueue addObjectsFromArray:currentContentQueue];
+}
+
+/*!
+ * @brief Add the marks, other than mentions, that went before the stored message at this index
+ *
+ * Mention marks come back with their messages; marks for where focus was lost and marks the user added
+ * are kept by position, as the number of stored messages before them.
+ */
+- (void)_addReplayMarksAtIndex:(NSUInteger)index
+{
+	for (NSDictionary *mark in replayMarks) {
+		if ([[mark objectForKey:@"index"] unsignedIntegerValue] != index) continue;
+		[webView addMarkWithIdentifier:[mark objectForKey:@"identifier"] color:[mark objectForKey:@"color"]];
+	}
+}
+
+- (void)_recordReplayMarkWithIdentifier:(NSString *)identifier color:(NSColor *)color
+{
+	NSMutableDictionary *mark = [NSMutableDictionary dictionaryWithObject:@(storedContentObjects.count) forKey:@"index"];
+	if (identifier) [mark setObject:identifier forKey:@"identifier"];
+	if (color) [mark setObject:color forKey:@"color"];
+	[replayMarks addObject:mark];
+}
+
+/*!
+ * @brief Every kept message is drawn again: put back the marks after the last one, and where the reader was
+ */
+- (void)_finishReplay
+{
+	[self _addReplayMarksAtIndex:storedContentObjects.count];
+	if (restoreReadingPosition) {
+		restoreReadingPosition = NO;
+		scrollToReadingPositionAfterBatch = YES;
+	}
+}
+
+/*!
+ * @brief Keep the view to its scrollback limit, removing whole groups from the top
+ *
+ * Messages leave in batches of a tenth of the limit, so the page is not rewritten for every new message.
+ */
+- (void)_trimToScrollbackLimit
+{
+	NSUInteger limit = [[adium.preferenceController preferenceForKey:KEY_WEBKIT_SCROLLBACK_LIMIT
+																group:PREF_GROUP_WEBKIT_REGULAR_MESSAGE_DISPLAY] unsignedIntegerValue];
+	if (!limit || replayRemaining || storedContentObjects.count <= limit + limit / 10) return;
+
+	NSUInteger dropMessages = 0, dropGroups = 0, lastGroup = shownGroupSizes.count - 1;
+	while (dropGroups < lastGroup && storedContentObjects.count - dropMessages > limit)
+		dropMessages += [[shownGroupSizes objectAtIndex:dropGroups++] unsignedIntegerValue];
+	//A date line with no messages left before the next one goes too
+	while (dropGroups < lastGroup && [[shownGroupSizes objectAtIndex:dropGroups] unsignedIntegerValue] == 0)
+		dropGroups++;
+	if (!dropGroups) return;
+
+	[storedContentObjects removeObjectsInRange:NSMakeRange(0, dropMessages)];
+	[shownGroupSizes removeObjectsInRange:NSMakeRange(0, dropGroups)];
+	NSMutableArray *keptMarks = [NSMutableArray array];
+	for (NSDictionary *mark in replayMarks) {
+		NSUInteger index = [[mark objectForKey:@"index"] unsignedIntegerValue];
+		if (index < dropMessages) continue;
+		NSMutableDictionary *moved = [[mark mutableCopy] autorelease];
+		[moved setObject:@(index - dropMessages) forKey:@"index"];
+		[keptMarks addObject:moved];
+	}
+	[replayMarks setArray:keptMarks];
+	if (lastFocusContent && ![storedContentObjects containsObject:lastFocusContent]) {
+		[lastFocusContent release]; lastFocusContent = nil;
+	}
+
+	//Draw what is still waiting to be grouped, then remove everything before the first group kept. A reader
+	//scrolled up keeps the same messages in view.
+	[self queueScript:[NSString stringWithFormat:@"(function (groups) {"
+		"if (window.coalescedHTML && coalescedHTML.cancel) coalescedHTML.cancel();"
+		"var chat = document.getElementById('Chat'), seen = 0, end = null;"
+		"for (var node = chat ? chat.firstChild : null; node; node = node.nextSibling)"
+		"  if (node.nodeType === Node.COMMENT_NODE && node.data === '" FDMessageGroupMarker "' && ++seen > groups) { end = node; break; }"
+		"if (!end) return;"
+		"var root = document.scrollingElement || document.documentElement;"
+		"var following = root.scrollHeight - (window.scrollY + window.innerHeight) <= 8;"
+		//How far the first message kept moves up, which is not always how much shorter the page gets: the
+		//first group in a page can have margins of its own.
+		"var first = end.nextElementSibling;"
+		"function top() { return first ? first.getBoundingClientRect().top + window.scrollY : 0; }"
+		"var before = top();"
+		"var range = document.createRange(); range.setStart(chat, 0); range.setEndBefore(end); range.deleteContents();"
+		"var removed = before - top();"
+		"if (removed > 0 && !following) window.scrollBy(0, -removed);"
+		//The marks on the messages removed went with them; the others moved up
+		"if (window.__fadimReport) __fadimReport();"
+		"})(%lu);", (unsigned long)dropGroups]];
 }
 
 /*!
@@ -608,11 +706,13 @@ static NSArray *draggedTypes = nil;
 				
 				//Display the content
 				AIContentObject *content = [contentQueue objectAtIndex:0];
+				BOOL isTopic = [content.type isEqualToString:CONTENT_TOPIC_TYPE];
+				if (replayRemaining && !isTopic) [self _addReplayMarksAtIndex:storedContentObjects.count];
 				[self _processContentObject:content 
 				  willAddMoreContentObjects:willAddMoreContent];
 				
-				//If we are going to reflect preference changes, store this content object
-				if (shouldReflectPreferenceChanges) {
+				//Keep what the page shows, to draw it again in a new page. A new page always shows the current topic.
+				if (!isTopic) {
 					[storedContentObjects addObject:content];
 				}
 				
@@ -620,7 +720,9 @@ static NSArray *draggedTypes = nil;
 				[contentQueue removeObjectAtIndex:0];
 				objectsAdded++;
 				contentQueueCount--;
+				if (replayRemaining && --replayRemaining == 0) [self _finishReplay];
 			}
+			if (objectsAdded) [self _trimToScrollbackLimit];
 		}
 		
 		/* If we added two or more objects, we may want to scroll to the bottom now, having not done it as each object
@@ -632,6 +734,17 @@ static NSArray *draggedTypes = nil;
 			if (scrollToBottomScript) {
 				[self queueScript:scrollToBottomScript];
 			}
+		}
+
+		//A page drawn again goes back to where the reader was, after the scroll to the bottom a new page gets.
+		//What is still waiting to be grouped is drawn first, so the page is as long as it will be. The reader
+		//was not at the bottom, so the page stops following new messages, whatever a style's own scrolling
+		//to the bottom left the template thinking.
+		if (scrollToReadingPositionAfterBatch) {
+			scrollToReadingPositionAfterBatch = NO;
+			[self queueScript:[NSString stringWithFormat:@"if (window.coalescedHTML && coalescedHTML.cancel) coalescedHTML.cancel();"
+							   @"window.scrollTo(0, %f);"
+							   @"if (typeof followingBottom !== 'undefined') { followingBottom = false; lastScrollY = window.scrollY; }", readingPosition]];
 		}
 
 		if (objectsAdded) {
@@ -718,12 +831,15 @@ static NSArray *draggedTypes = nil;
 	} else {
 		// Mark the current location (the start of this element) if it's a mention.
 		if (content.trackContent && [content.displayClasses containsObject:@"mention"]) {
-			[self queueScript:[webView scriptForMarkWithIdentifier:nil color:nil]];
+			[webView addMarkWithIdentifier:nil color:nil];
 		}
 		
-		if (content.postProcessContent && adium.interfaceController.activeChat != content.chat) {
+		// A message drawn again keeps the focus classes it was given and its marks come back by position;
+		// whether the chat has focus now says nothing about it.
+		if (!replayRemaining && content.postProcessContent && adium.interfaceController.activeChat != content.chat) {
 			if (nextMessageFocus) {
-				[self queueScript:[webView scriptForMarkWithIdentifier:@"focus" color:[NSColor redColor]]];
+				[webView addMarkWithIdentifier:@"focus" color:[NSColor redColor]];
+				[self _recordReplayMarkWithIdentifier:@"focus" color:[NSColor redColor]];
 				
 				// Add a class for "first content to lose focus" if this is a group chat
 				if (content.chat.isGroupChat)
@@ -739,7 +855,9 @@ static NSArray *draggedTypes = nil;
 				[content addDisplayClass:@"lastFocus"];
 				
 				// if there's something else already lastFocus, then unset it
-				[self queueScript:@"document.querySelectorAll('.lastFocus').forEach(function (n) { n.classList.remove('lastFocus'); });"];
+				[self queueScript:[NSString stringWithFormat:FDEveryMessageScript, @"'.lastFocus'", @"n.classList.remove('lastFocus');"]];
+				[lastFocusContent removeDisplayClass:@"lastFocus"];
+				[lastFocusContent release]; lastFocusContent = [content retain];
 			}
 		}
 		
@@ -747,18 +865,20 @@ static NSArray *draggedTypes = nil;
 		 * with something already focussed (!nextMessageFocus) and nothing already regainedFocussed
 		 * (nextMessageRegainedFocus), _then_ this message will be regainedFocus.
 		 */
-		if (content.postProcessContent && content.chat.isGroupChat && adium.interfaceController.activeChat == content.chat
+		if (!replayRemaining && content.postProcessContent && content.chat.isGroupChat && adium.interfaceController.activeChat == content.chat
 			&& !nextMessageFocus && nextMessageRegainedFocus) {
 			
 			nextMessageRegainedFocus = NO;
 			[content addDisplayClass:@"regainedFocus"];
 		}
 		
-		//Add the content object
+		//Add the content object, and count it in its group
 		[self _appendContent:content 
 					 similar:similar
    willAddMoreContentObjects:willAddMoreContentObjects
 		  replaceLastContent:replaceLastContent];
+		NSUInteger groupSize = [[shownGroupSizes lastObject] unsignedIntegerValue];
+		[shownGroupSizes replaceObjectAtIndex:shownGroupSizes.count - 1 withObject:@(groupSize + 1)];
 	}
 
 	[previousContent release]; previousContent = [content retain];
@@ -769,10 +889,16 @@ static NSArray *draggedTypes = nil;
  */
 - (void)_appendContent:(AIContentObject *)content similar:(BOOL)contentIsSimilar willAddMoreContentObjects:(BOOL)willAddMoreContentObjects replaceLastContent:(BOOL)replaceLastContent
 {
+	BOOL startsGroup = NO;
 	[self queueScript:[messageStyle scriptForAppendingContent:content
 													   similar:contentIsSimilar
 									 willAddMoreContentObjects:willAddMoreContentObjects
-											replaceLastContent:replaceLastContent]];
+											replaceLastContent:replaceLastContent
+												   leadingHTML:[webView markCommentsForNextMessage]
+												   startsGroup:&startsGroup]];
+	NSString *placeMarks = [webView scriptForPlacingMarks];
+	if (placeMarks) [self queueScript:placeMarks];
+	if (startsGroup || !shownGroupSizes.count) [shownGroupSizes addObject:@0];
 }
 
 #pragma mark Topics
@@ -939,10 +1065,17 @@ static NSArray *draggedTypes = nil;
 /*!
  * @brief The page's process ended; draw the page again
  *
- * Messages already shown are kept only while the preferences preview reflects changes, so a chat window starts over.
+ * The messages the page showed are kept for this (up to the scrollback limit), so they come back in the same
+ * order and groups, with their marks and the topic. A reader who had scrolled up is put back at the same place.
+ * If the process ends again while the page is being drawn, the place from before the first end still counts.
  */
 - (void)messageWebViewContentProcessDidTerminate:(FDMessageWebView *)sender
 {
+	if (!restoreReadingPosition) {
+		BOOL atBottom = sender.lastContentHeight - (sender.lastScrollY + sender.lastViewHeight) <= 8;
+		restoreReadingPosition = !atBottom;
+		readingPosition = sender.lastScrollY;
+	}
 	[self _primeWebViewAndReprocessContent:YES];
 }
 
@@ -1375,19 +1508,26 @@ static NSArray *draggedTypes = nil;
 - (void)markForFocusChange
 {
 	[webView removeMarkWithIdentifier:@"focus"];
+	[replayMarks filterUsingPredicate:[NSPredicate predicateWithFormat:@"identifier != %@", @"focus"]];
+	for (AIContentObject *content in storedContentObjects) {
+		for (NSString *focusClass in [NSArray arrayWithObjects:@"focus", @"firstFocus", @"lastFocus", @"regainedFocus", nil])
+			[content removeDisplayClass:focusClass];
+	}
+	[lastFocusContent release]; lastFocusContent = nil;
 	
 	// The next message being inserted needs to add a mark.
 	nextMessageFocus = YES;
 	nextMessageRegainedFocus = NO;
 	
 	// Also remove .regainedFocus. By definition this should _not_ have class .focus too.
-	[self queueScript:@"document.querySelectorAll('.focus').forEach(function (n) { n.classList.remove('focus', 'firstFocus', 'lastFocus'); });"
-					  @"document.querySelectorAll('.regainedFocus').forEach(function (n) { n.classList.remove('regainedFocus'); });"];
+	[self queueScript:[NSString stringWithFormat:FDEveryMessageScript, @"'.focus, .regainedFocus'",
+					   @"n.classList.remove('focus', 'firstFocus', 'lastFocus', 'regainedFocus');"]];
 }
 
 - (void)addMark
 {
-	[self queueScript:[webView scriptForMarkWithIdentifier:nil color:[NSColor greenColor]]];
+	[webView addMarkWithIdentifier:nil color:[NSColor greenColor]];
+	[self _recordReplayMarkWithIdentifier:nil color:[NSColor greenColor]];
 }
 
 - (void)jumpToPreviousMark
