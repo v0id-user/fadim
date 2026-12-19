@@ -102,6 +102,7 @@
 - (id)messageViewController;
 - (id)messageDisplayController;
 - (id)messageView;
+- (void)jumpToPreviousMark;
 - (NSTextView *)textEntryView;
 - (void)sendMessage:(id)sender;
 - (void)setActiveChat:(id)chat;
@@ -279,6 +280,24 @@ static id FDChat(NSString *name)
 		}
 	}
 	return nil;
+}
+
+/// Like FDWait, but also hands queued events (posted clicks and keys) to the app.
+static void FDWaitWithEvents(NSTimeInterval timeout, BOOL (^done)(void))
+{
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+	while (!done() && [deadline timeIntervalSinceNow] > 0) {
+		NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
+		                                       inMode:NSDefaultRunLoopMode dequeue:YES];
+		if (event) [NSApp sendEvent:event];
+	}
+}
+
+/// A BOOL instance variable, read through the runtime: WKWebView refuses key-value access to them.
+static BOOL FDBoolIvar(id object, const char *name)
+{
+	Ivar ivar = class_getInstanceVariable([object class], name);
+	return ivar ? *(BOOL *)((char *)(__bridge void *)object + ivar_getOffset(ivar)) : NO;
 }
 
 static id FDWebView(id chat)
@@ -536,9 +555,56 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		id controller = [[[FDChat(argument) chatContainer] messageViewController] messageDisplayController];
 		FDReport([NSString stringWithFormat:@"view-state %@ queued=%@ webViewReady=%@ documentReady=%@", argument,
 		          [[controller valueForKey:@"contentQueue"] valueForKey:@"@count"], [controller valueForKey:@"webViewIsReady"], [controller valueForKey:@"documentIsReady"]]);
+	} else if ([command isEqualToString:@"user-edit-topic"]) {
+		// Edits the topic as a user does: double-click it, type, press Return. The events go through
+		// the window, so the page sees them as the user's own.
+		NSArray *w = FDWords(argument, 1);
+		id chat = FDChat(w[0]);
+		NSView *webView = FDWebView(chat);
+		NSString *center = FDJS(chat, @"(function () { var e = document.getElementById('topicEdit'); if (!e) return '';"
+		                               " var r = e.getBoundingClientRect(); return (r.left + r.width / 2) + ',' + (r.top + r.height / 2); })()");
+		if (!center.length) { FDFail([@"no topic shown in " stringByAppendingString:w[0]]); return YES; }
+		NSArray *xy = [center componentsSeparatedByString:@","];
+		NSPoint point = NSMakePoint([xy[0] doubleValue], [xy[1] doubleValue]);
+		if (!webView.isFlipped) point.y = NSHeight(webView.bounds) - point.y;
+		point = [webView convertPoint:point toView:nil];
+		NSWindow *window = webView.window;
+		[window makeKeyAndOrderFront:nil];
+		// Queued, not sent: a mouse-down may wait in a tracking loop for its mouse-up.
+		for (NSInteger clicks = 1; clicks <= 2; clicks++) {
+			for (NSNumber *type in @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
+				[NSApp postEvent:[NSEvent mouseEventWithType:type.unsignedIntegerValue location:point modifierFlags:0
+				                                   timestamp:[NSProcessInfo processInfo].systemUptime windowNumber:window.windowNumber
+				                                     context:nil eventNumber:0 clickCount:clicks pressure:1] atStart:NO];
+			}
+		}
+		FDWaitWithEvents(5, ^BOOL{ return FDBoolIvar(webView, "_editingTopic"); });
+		if (!FDBoolIvar(webView, "_editingTopic")) { FDFail(@"double-clicking the topic did not start an edit"); return YES; }
+		[webView insertText:w[1]];
+		[NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+		                                 timestamp:[NSProcessInfo processInfo].systemUptime windowNumber:window.windowNumber
+		                                   context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36] atStart:NO];
+		FDWaitWithEvents(5, ^BOOL{ return !FDBoolIvar(webView, "_editingTopic"); });
 	} else if ([command isEqualToString:@"js"]) {
 		NSArray *w = FDWords(argument, 1);
 		FDReport([NSString stringWithFormat:@"js %@ = %@", w[0], FDJS(FDChat(w[0]), w[1])]);
+	} else if ([command isEqualToString:@"wait-js"]) {
+		NSArray *w = FDWords(argument, 2);
+		NSString *name = w[0], *script = w[2];
+		FDPoll([w[1] doubleValue], [NSString stringWithFormat:@"%@ in %@", script, name], ^BOOL{
+			id chat = FDChat(name);
+			return chat && [FDJS(chat, [NSString stringWithFormat:@"String(!!(%@))", script]) isEqualToString:@"true"];
+		});
+		return NO;
+	} else if ([command isEqualToString:@"marks"] || [command isEqualToString:@"expect-previous-mark"]) {
+		id webView = FDWebView(FDChat(argument));
+		BOOL previous = [[webView valueForKey:@"previousMarkExists"] boolValue];
+		FDReport([NSString stringWithFormat:@"marks %@ at=%@ previous=%d next=%d focus=%d", argument,
+		          [[webView valueForKey:@"markLocations"] componentsJoinedByString:@","], previous,
+		          [[webView valueForKey:@"nextMarkExists"] boolValue], [[webView valueForKey:@"focusMarkExists"] boolValue]]);
+		if ([command isEqualToString:@"expect-previous-mark"] && !previous) FDFail([@"no mark above the view in " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"jump-previous-mark"]) {
+		[[[[FDChat(argument) chatContainer] messageViewController] messageDisplayController] jumpToPreviousMark];
 	} else if ([command isEqualToString:@"expect-js"]) {
 		NSArray *w = FDWords(argument, 1);
 		NSString *value = FDJS(FDChat(w[0]), [NSString stringWithFormat:@"String(!!(%@))", w[1]]);
@@ -554,7 +620,10 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 	} else if ([command isEqualToString:@"prefs"]) {
 		[[adium preferenceController] openPreferencesToCategoryWithIdentifier:argument];
 	} else if ([command isEqualToString:@"app-pref"]) {
-		NSArray *w = FDWords(argument, 1);
+		// "<group> key=value", or "<group with spaces> | key=value".
+		NSRange bar = [argument rangeOfString:@" | "];
+		NSArray *w = bar.location == NSNotFound ? FDWords(argument, 1)
+		                                        : @[[argument substringToIndex:bar.location], [argument substringFromIndex:NSMaxRange(bar)]];
 		NSRange equals = [w[1] rangeOfString:@"=" options:NSBackwardsSearch];
 		if (equals.location == NSNotFound) { FDFail([@"app-pref needs <group> key=value: " stringByAppendingString:argument]); return YES; }
 		[[adium preferenceController] setPreference:FDPrefValue([w[1] substringFromIndex:NSMaxRange(equals)])

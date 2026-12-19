@@ -16,6 +16,7 @@ server is missing is reported as SKIP, never as a pass.
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import selectors
@@ -26,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Callable
 
@@ -383,7 +385,19 @@ def scenario_channel(ctx) -> list[str]:
         "app-pref Logging Keep Logs Days=@int:30",
         "wait-log-gone 10 old-chat",
         "expect-log recent-chat",
+        # The Messages pane shows the message style in a preview of its own.
+        "prefs Messages",
+        "wait 2",
+        "snapshot prefs-messages",
+        "expect-control-text Messages | Message Style:",
         "snapshot channel",
+        # The mention above ("fadimuser: are you there?") left a mark to jump back to.
+        "scroll #fadim bottom",
+        "wait 1",
+        "expect-previous-mark #fadim",
+        "jump-previous-mark #fadim",
+        "wait 1",
+        "expect-not-at-bottom #fadim",
         "events",
         "irc-disconnect",
         "wait-offline 10",
@@ -593,13 +607,54 @@ def scenario_bouncer(ctx) -> list[str]:
     return failures
 
 
+class Listener:
+    """A TCP port on 127.0.0.1 that counts the connections made to it."""
+
+    def __init__(self) -> None:
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen()
+        self.port = self.sock.getsockname()[1]
+        self.connections = 0
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            self.connections += 1
+            conn.close()
+
+
 def scenario_untrusted(ctx) -> list[str]:
     """Markup and script in messages and topics show as text, links are real links but never
-    javascript:, and irc:// links open channels (with keys) and private chats, refusing broken ones."""
+    javascript:, and irc:// links open channels (with keys) and private chats, refusing broken ones.
+    The message view loads files only from Fadim's own folders and nothing from the network."""
+    # A stylesheet outside Fadim's folders, and a web server that must never hear from the view.
+    outside = ctx.out / "outside.css"
+    outside.write_text("body { --fadim-outside: loaded; }\n")
+    outside_url = "fadim-file://local" + urllib.parse.quote(str(outside.resolve()))
+    web = Listener()
+    load_both = (
+        "window.fdErrors = 0; window.fdLoads = 0;"
+        "[" + json.dumps(outside_url) + ", 'http://127.0.0.1:" + str(web.port) + "/net.css'].forEach(function (href) {"
+        "  var link = document.createElement('link'); link.rel = 'stylesheet'; link.href = href;"
+        "  link.onerror = function () { window.fdErrors++; }; link.onload = function () { window.fdLoads++; };"
+        "  document.head.appendChild(link); }); 'added'"
+    )
+    forge_topic = (
+        "(function () { var e = document.getElementById('topicEdit'); if (!e) return 'no topicEdit';"
+        " var old = e.textContent; e.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));"
+        " e.textContent = 'forged topic'; e.blur();"
+        " e.textContent = old; return 'blurred'; })()"
+    )
     ergo = ctx.ergo()
     peer = ctx.peer("peer", ergo.port)
     peer.send("JOIN #fadim")
     peer.expect(lambda l: " 366 peer #fadim " in l, "NAMES end")
+    peer.send("MODE #fadim -t")
     peer.send("TOPIC #fadim :<i>topic</i> <img src=x onerror=document.title='pwned'>")
     peer.expect(lambda l: " TOPIC #fadim " in l, "topic set")
     peer.send("JOIN #keyed")
@@ -611,6 +666,8 @@ def scenario_untrusted(ctx) -> list[str]:
     app = ctx.app(probe_script(
         f"irc-account fadimuser 127.0.0.1 {port}",
         "irc-pref IRC:Use SSL=@bool:0",
+        # The header is where a group chat shows its topic, and where the user edits it.
+        "app-pref WebKit Message Display | Show Header=@bool:1",
         "irc-connect",
         "wait-online 20",
         "irc-join #fadim",
@@ -622,11 +679,25 @@ def scenario_untrusted(ctx) -> list[str]:
         "wait-text #fadim 20 https://example.org/a?b=c&d=e",
         "wait 1",
         "expect-js #fadim document.title != 'pwned'",
-        "expect-js #fadim document.querySelectorAll('#Chat img[src=\"x\"], #Chat script, #topic img, #topic i').length == 0",
+        "expect-js #fadim document.querySelectorAll('#Chat img[src=\"x\"], #Chat script, #topicEdit img, #topicEdit i').length == 0",
+        "expect-js #fadim document.getElementById('topicEdit').textContent.indexOf('<i>topic</i>') == 0",
+        # The header's service icon is served from the app bundle.
+        "expect-js #fadim document.querySelector('#topic img.x-serviceIcon').naturalWidth > 0",
         "expect-js #fadim ![].some.call(document.querySelectorAll('#Chat b, #Chat strong'), function(e) { return e.textContent == 'not bold'; })",
         "expect-js #fadim document.querySelectorAll('#Chat a[href^=\"javascript:\" i]').length == 0",
         "expect-js #fadim document.querySelectorAll('#Chat a[href=\"https://example.org/a?b=c&d=e\"]').length == 1",
         "expect-topic #fadim <i>topic</i>",
+        # The style's own stylesheet comes through; a file elsewhere and a web address do not.
+        "expect-js #fadim document.getElementById('mainStyle').sheet.cssRules[0].styleSheet.cssRules.length > 0",
+        f"js #fadim {load_both}",
+        "wait-js #fadim 10 window.fdErrors == 2",
+        "expect-js #fadim window.fdLoads == 0",
+        "expect-js #fadim getComputedStyle(document.body).getPropertyValue('--fadim-outside') == ''",
+        # A script in the page cannot set the topic by editing it in the user's place; the user can.
+        "js #fadim " + forge_topic,
+        "wait 1",
+        "user-edit-topic #fadim edited",
+        "wait-js #fadim 10 document.getElementById('topicEdit').textContent.indexOf('edited') >= 0",
         f"open-url irc://127.0.0.1:{port}/linked",
         "wait-chat 20 #linked",
         f"open-url irc://127.0.0.1:{port}/#keyed?sekrit",
@@ -651,6 +722,7 @@ def scenario_untrusted(ctx) -> list[str]:
         peer.send("PRIVMSG #fadim :<script>document.title='pwned'</script>")
         peer.send("PRIVMSG #fadim :javascript:document.title='pwned'")
         peer.send("PRIVMSG #fadim :https://example.org/a?b=c&d=e")
+        peer.expect(lambda l: l.startswith(":fadimuser!") and " TOPIC #fadim :" in l and "edited" in l, "the topic the user edited", 60)
         peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("JOIN #keyed"), "Fadim joining #keyed with its key")
         peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG peer :hello through a link"), "private message from a link")
         ctx.wait_signal("links-done", 60)
@@ -661,6 +733,10 @@ def scenario_untrusted(ctx) -> list[str]:
     joins = [l for l in peer.lines if l.startswith(":fadimuser!") and " JOIN " in l]
     if any("bad" in l for l in joins):
         failures.append("a link with CR LF in its channel was followed: " + repr(joins))
+    if any(" TOPIC #fadim :" in l and "forged" in l for l in peer.lines):
+        failures.append("a script in the page set the topic")
+    if web.connections:
+        failures.append(f"the message view connected to a web server {web.connections} times")
     return failures
 
 
@@ -827,6 +903,73 @@ def scenario_perf(ctx) -> list[str]:
     return failures
 
 
+# True once a stylesheet from the message style's own bundle has loaded with rules in it.
+STYLE_LOADED_JS = (
+    "(function () { function loaded(sheet) { return [].some.call(sheet.cssRules, function (rule) {"
+    " var s = rule.styleSheet; return s && (((s.href || '').indexOf('.AdiumMessageStyle/') > 0 && s.cssRules.length > 0) || loaded(s)); }); }"
+    " return [].some.call(document.styleSheets, loaded); })()"
+)
+# True once the newest message is wholly in view. Some styles scroll down with an animation of their own.
+LAST_MESSAGE_SHOWN_JS = (
+    "(function () { var last = document.getElementById('Chat').lastElementChild;"
+    " while (last && !last.offsetHeight) last = last.previousElementSibling;"
+    " return !!last && last.getBoundingClientRect().bottom <= innerHeight + 1; })()"
+)
+STYLES = ["Gone Dark", "Mockie", "Renkoo", "Smooth Operator", "Stockholm", "minimal_mod", "yMous"]
+
+
+def scenario_styles(ctx) -> list[str]:
+    """Every bundled message style draws a channel, its header and topic, and messages both ways,
+    with its own stylesheet; a snapshot of each is kept for review."""
+    ergo = ctx.ergo()
+    peer = ctx.peer("peer", ergo.port)
+    channels = [f"#style{i}" for i in range(len(STYLES))]
+    for channel, style in zip(channels, STYLES):
+        peer.send(f"JOIN {channel}")
+        peer.expect(lambda l, c=channel: f" 366 peer {c} " in l, f"{channel} created")
+        peer.send(f"TOPIC {channel} :Topic of {style}")
+        peer.expect(lambda l, c=channel: f" TOPIC {c} " in l, f"{channel} topic set")
+
+    steps = [
+        f"irc-account fadimuser 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "app-pref WebKit Message Display | Show Header=@bool:1",
+        "irc-connect",
+        "wait-online 20",
+    ]
+    for channel, style in zip(channels, STYLES):
+        steps += [
+            # A style applies to chats opened after it is chosen.
+            f"app-pref WebKit Message Display | Message Style=im.adium.{style}.style",
+            f"irc-join {channel}",
+            f"wait-participant {channel} 20 peer",
+            f"wait-text {channel} 20 last line in {style}",
+            f"irc-type {channel} a reply in {style}",
+            f"wait-text {channel} 20 a reply in {style}",
+            "wait 1",
+            f"expect-js {channel} {STYLE_LOADED_JS}",
+            f"expect-js {channel} document.getElementById('topicEdit').textContent == 'Topic of {style}'",
+            f"select {channel}",
+            f"wait-js {channel} 10 {LAST_MESSAGE_SHOWN_JS}",
+            f"snapshot style-{style.replace(' ', '-')}",
+        ]
+    steps += ["irc-disconnect", "wait-offline 10"]
+    app = ctx.app(probe_script(*steps), limit=240)
+
+    failures: list[str] = []
+    try:
+        for channel, style in zip(channels, STYLES):
+            peer.expect(lambda l, c=channel: l.startswith(":fadimuser!") and l.endswith(f"JOIN {c}"), f"Fadim joining {channel}")
+            peer.send(f"PRIVMSG {channel} :hello, this is {style}")
+            peer.send(f"PRIVMSG {channel} :\x01ACTION waves in {style}\x01")
+            peer.send(f"PRIVMSG {channel} :last line in {style}")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    return failures
+
+
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
     "tls-trust": (scenario_tls_trust, ["ergo"]),
@@ -835,6 +978,7 @@ SCENARIOS = {
     "untrusted": (scenario_untrusted, ["ergo"]),
     "busy": (scenario_busy, ["ergo"]),
     "stall": (scenario_stall, ["ergo"]),
+    "styles": (scenario_styles, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
