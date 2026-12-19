@@ -17,6 +17,7 @@
 #import "ESIRCAccount.h"
 #import "FDIRCSession.h"
 #import "FDIRCFormatting.h"
+#import "FDIRCServices.h"
 #import "FDIRCCertificateTrust.h"
 #import "FDIRCClientCertificate.h"
 #import "FDIRCChannelListWindowController.h"
@@ -642,6 +643,10 @@ static BOOL FDContactIsServiceContact(NSString *contactUID)
 	NSString *target = [self targetForChat:inMessageObject.chat];
 	[_session sendMessage:text to:target action:action notice:NO];
 	[self noteSeen:target date:inMessageObject.date msgid:nil];
+	// The server gets the password; the view, the transcript and the search index get the message without it,
+	// since the content is shown and logged only after this returns.
+	NSString *hidden = action ? nil : FDIRCServicesTextHidingSecrets(target, text);
+	if (hidden) inMessageObject.message = [[NSAttributedString alloc] initWithString:hidden];
 	return YES;
 }
 

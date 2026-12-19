@@ -458,6 +458,20 @@ FD_TEST(theFirstHistoryOfAConversationIsNotPaged)
 	FDExpectEqual(recorder.sent.count, requests);
 }
 
+FD_TEST(ownMessagesToServicesFromTheBouncerHideThePassword)
+{
+	// Another client on the same bouncer identified, and the bouncer replays it: shown and kept without the password.
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"server-time");
+	NSString *old = [FDIRCMessage serverTimeFromDate:[NSDate dateWithTimeIntervalSinceNow:-3600]];
+	[session handleLine:[NSString stringWithFormat:@"@time=%@ :me!me@h PRIVMSG NickServ :IDENTIFY hunter2", old]];
+	FDExpect(recorder.messages.lastObject.isOwn);
+	FDExpectEqualObjects(recorder.messages.lastObject.conversation, @"NickServ");
+	FDExpectEqualObjects(recorder.messages.lastObject.text, @"IDENTIFY ••••••");
+	[session handleLine:[NSString stringWithFormat:@"@time=%@ :alice!a@h PRIVMSG me :IDENTIFY hunter2", old]];
+	FDExpectEqualObjects(recorder.messages.lastObject.text, @"IDENTIFY hunter2");
+}
+
 FD_TEST(bouncerReplayWithoutBatchIsHistory)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];

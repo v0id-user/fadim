@@ -6,6 +6,7 @@
 
 #import "FDIRCSession.h"
 #import "FDIRCFormatting.h"
+#import "FDIRCServices.h"
 
 NSErrorDomain const FDIRCSessionErrorDomain = @"FDIRCSessionErrorDomain";
 
@@ -443,17 +444,7 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 - (void)logLine:(NSString *)line outgoing:(BOOL)outgoing
 {
 	if (![self.delegate respondsToSelector:@selector(session:logLine:outgoing:)]) return;
-	NSString *redacted = line;
-	NSString *upper = line.uppercaseString;
-	if ([upper hasPrefix:@"PASS "] || [upper hasPrefix:@"AUTHENTICATE "] ||
-	    [upper rangeOfString:@"NICKSERV IDENTIFY"].location != NSNotFound ||
-	    [upper rangeOfString:@" :IDENTIFY "].location != NSNotFound ||
-	    [upper rangeOfString:@" :AUTH "].location != NSNotFound ||
-	    [upper rangeOfString:@" :LOGIN "].location != NSNotFound) {
-		NSRange space = [line rangeOfString:@" "];
-		redacted = [[line substringToIndex:space.location] stringByAppendingString:@" <redacted>"];
-	}
-	[self.delegate session:self logLine:redacted outgoing:outgoing];
+	[self.delegate session:self logLine:FDIRCLineHidingSecrets(line) outgoing:outgoing];
 }
 
 - (NSData *)encodeLine:(NSString *)line
@@ -1225,7 +1216,8 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	chat.user = message.sourceUser;
 	chat.host = message.sourceHost;
 	chat.account = message.tags[@"account"];
-	chat.text = text;
+	// Our own message to a service, echoed or replayed by a bouncer, is shown and logged without its password.
+	chat.text = (own && !isChannel ? FDIRCServicesTextHidingSecrets(target, text) : nil) ?: text;
 	chat.date = message.serverTime ?: [NSDate date];
 	chat.msgid = message.tags[@"msgid"];
 	chat.replyTo = message.tags[@"+draft/reply"] ?: message.tags[@"+reply"];
