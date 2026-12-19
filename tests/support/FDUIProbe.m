@@ -39,6 +39,7 @@
  *   expect-flag <chat> <nick> <op|voice|none>
  *   save-text <chat> <file>           write the message view's text to the out folder
  *   stats <label>                     report memory footprint and CPU time used so far
+ *   startup                           report the seconds from process start to Fadim's "finished loading"
  *   events                            report the contact-alert events generated so far
  *   reset-events
  *   expect-events <eventID> <n>       fail unless the event was generated n times
@@ -76,6 +77,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <sys/resource.h>
+#import <sys/sysctl.h>
 
 /// The Adium objects the probe talks to, declared here so the probe needs none of their headers.
 @interface NSObject (FDProbeAdium)
@@ -118,6 +120,7 @@
 - (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script;
 @end
 
+static CFAbsoluteTime gLoadedAfter;
 static NSString *gOut;
 static NSMutableArray<NSString *> *gLines;
 static NSUInteger gFailures;
@@ -452,6 +455,9 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		getrusage(RUSAGE_SELF, &usage);
 		double cpu = usage.ru_utime.tv_sec + usage.ru_utime.tv_usec / 1e6 + usage.ru_stime.tv_sec + usage.ru_stime.tv_usec / 1e6;
 		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs", argument, footprint / 1048576.0, cpu]);
+	} else if ([command isEqualToString:@"startup"]) {
+		if (gLoadedAfter <= 0) FDFail(@"Fadim never posted AIApplicationDidFinishLoading");
+		else FDReport([NSString stringWithFormat:@"startup %.3fs", gLoadedAfter]);
 	} else if ([command isEqualToString:@"events"]) {
 		for (NSString *eventID in gEvents) FDReport([NSString stringWithFormat:@"event %@ x%lu", eventID, (unsigned long)[gEvents countForObject:eventID]]);
 	} else if ([command isEqualToString:@"reset-events"]) {
@@ -657,12 +663,28 @@ static void FDRunNext(void)
 	}
 }
 
+/// When the kernel started this process, so start-up time includes dyld and everything before main().
+static CFAbsoluteTime FDProcessStart(void)
+{
+	struct kinfo_proc info;
+	size_t size = sizeof(info);
+	int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+	if (sysctl(name, 4, &info, &size, NULL, 0) != 0) return CFAbsoluteTimeGetCurrent();
+	struct timeval start = info.kp_proc.p_starttime;
+	return start.tv_sec + start.tv_usec / 1e6 - kCFAbsoluteTimeIntervalSince1970;
+}
+
 __attribute__((constructor))
 static void FDUIProbeStart(void)
 {
 	NSString *script = [[[NSProcessInfo processInfo] environment] objectForKey:@"FADIM_PROBE_SCRIPT"];
 	gOut = [[[NSProcessInfo processInfo] environment] objectForKey:@"FADIM_PROBE_OUT"];
 	if (!script || !gOut) return;
+	CFAbsoluteTime processStart = FDProcessStart();
+	[[NSNotificationCenter defaultCenter] addObserverForName:@"AIApplicationDidFinishLoading" object:nil queue:nil
+	                                              usingBlock:^(NSNotification *note) {
+		if (gLoadedAfter <= 0) gLoadedAfter = CFAbsoluteTimeGetCurrent() - processStart;
+	}];
 	[[NSFileManager defaultManager] createDirectoryAtPath:gOut withIntermediateDirectories:YES attributes:nil error:NULL];
 	NSString *text = [NSString stringWithContentsOfFile:script encoding:NSUTF8StringEncoding error:NULL];
 	gLines = [[text componentsSeparatedByString:@"\n"] mutableCopy];

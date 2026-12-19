@@ -265,13 +265,14 @@ class Soju:
 class App:
     """Fadim with a probe script, started in the background so the peer can act meanwhile."""
 
-    def __init__(self, app: Path, probe: Path, out: Path, script: str, limit: int = 120):
+    def __init__(self, app: Path, probe: Path, out: Path, script: str, limit: int = 120, home: Path | None = None):
         self.out = out
         out.parent.mkdir(parents=True, exist_ok=True)
         self.script_path = out.parent / f"{out.name}.probe"
         self.script_path.write_text(script)
+        env = dict(os.environ, FADIM_TEST_HOME=str(home)) if home else None
         self.proc = subprocess.Popen([str(RUN_UI), str(app), str(probe), str(self.script_path), str(out), str(limit)],
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
 
     def finish(self) -> tuple[int, str]:
         output, _ = self.proc.communicate()
@@ -693,6 +694,66 @@ def scenario_busy(ctx) -> list[str]:
     return failures
 
 
+def scenario_perf(ctx) -> list[str]:
+    """Start-up time, then memory and CPU while connected to one quiet channel. Not part of the default
+    run: it takes about two minutes. Measure a release build (`make release`)."""
+    failures: list[str] = []
+
+    # One profile for every launch: the first starts on an empty one, the rest on what it left.
+    home = ctx.work / "home"
+    starts: list[float] = []
+    launched = ""
+    for _ in range(6):
+        status, output = ctx.app(probe_script("startup", "stats launched", debug_log=False), home=home).finish()
+        ctx.record_app(status, output)
+        for line in output.splitlines():
+            if line.startswith("startup "):
+                starts.append(float(line.split()[1].rstrip("s")))
+            elif line.startswith("stats launched"):
+                launched = line
+        if status != 0:
+            return failures
+    first, later = starts[0], sorted(starts[1:])
+    print(f"  perf: first launch {first:.2f}s; later launches median {later[len(later) // 2]:.2f}s "
+          f"(min {later[0]:.2f}s, max {later[-1]:.2f}s); {launched}")
+
+    ergo = ctx.ergo()
+    peer = ctx.peer("peer", ergo.port)
+    peer.send("JOIN #perf")
+    peer.expect(lambda l: " 366 peer #perf " in l, "NAMES end")
+    idle = 60
+    app = ctx.app(probe_script(
+        f"irc-account fadimuser 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #perf",
+        "wait-participant #perf 20 peer",
+        "wait 10",
+        "stats idle-start",
+        f"wait {idle}",
+        "stats idle-end",
+        "irc-disconnect",
+        "wait-offline 10",
+        debug_log=False,
+    ), limit=idle + 90)
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    stats = {}
+    for line in output.splitlines():
+        if line.startswith("stats idle-"):
+            fields = dict(part.split("=") for part in line.split()[2:])
+            stats[line.split()[1]] = (float(fields["footprint"].rstrip("MB")), float(fields["cpu"].rstrip("s")))
+    if len(stats) == 2:
+        footprint, cpu_end = stats["idle-end"]
+        cpu_share = (cpu_end - stats["idle-start"][1]) / idle * 100
+        print(f"  perf: connected and idle in one channel for {idle}s: {cpu_share:.2f}% of one core, "
+              f"footprint {footprint:.1f} MB")
+    else:
+        failures.append("the idle measurement did not finish")
+    return failures
+
+
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
     "tls-trust": (scenario_tls_trust, ["ergo"]),
@@ -700,6 +761,10 @@ SCENARIOS = {
     "bouncer": (scenario_bouncer, ["ergo", "soju", "sojudb"]),
     "untrusted": (scenario_untrusted, ["ergo"]),
     "busy": (scenario_busy, ["ergo"]),
+}
+# Run only when named on the command line.
+EXTRA_SCENARIOS = {
+    "perf": (scenario_perf, ["ergo"]),
 }
 
 
@@ -738,8 +803,8 @@ class Context:
         self.crowds.append(crowd)
         return crowd
 
-    def app(self, script: str, limit: int = 120) -> App:
-        return App(self.app_path, self.probe, self.out / "app", script, limit)
+    def app(self, script: str, limit: int = 120, home: Path | None = None) -> App:
+        return App(self.app_path, self.probe, self.out / "app", script, limit, home)
 
     def wait_signal(self, name: str, timeout: float) -> None:
         path = self.out / "app" / f"signal-{name}"
@@ -777,7 +842,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     results = []
     for name in names:
-        run, tools = SCENARIOS[name]
+        run, tools = {**SCENARIOS, **EXTRA_SCENARIOS}[name]
         missing = [tool for tool in tools if not find_tool(tool)]
         if missing:
             results.append((name, "SKIP", f"not installed: {', '.join(missing)}"))

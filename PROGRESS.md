@@ -33,7 +33,7 @@ Open items, most useful first:
 | --- | --- | --- |
 | One build command from a clean checkout | Done | `make`; no Xcode needed (`build-support/`) |
 | Native arm64 | Done | `make` builds the native architecture; `lipo -archs` on the debug app shows `arm64` |
-| Universal release build | Done, untested | `make release` sets `ARCHS=arm64 x86_64`; see docs/performance.md for the last run |
+| Universal release build | Done | `make release` from clean in 63 s; `lipo -archs` shows `x86_64 arm64`; all scenarios pass on it; the x86_64 half starts under Rosetta (docs/performance.md) |
 | No Electron, no web runtime | Done | AppKit and the system WebKit only |
 | CI | Done | `.github/workflows/ci.yml` builds, runs the unit tests and every integration scenario on a macOS arm64 runner for each push; runs 50415795822, 50416197618 and 50416977700 passed |
 | Dependency provenance | Done | docs/dependencies.md |
@@ -155,7 +155,16 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 
 ### Performance
 
-See docs/performance.md.
+Measured on the release build; method and details in docs/performance.md.
+
+| Measure | Result |
+| --- | --- |
+| Start-up, later launches | median 0.31 s |
+| Start-up, empty profile | 0.42 s |
+| Idle in a channel | 0.03 to 0.05% of one core, 64 to 66 MB |
+| 1,000-message burst in a 300-member channel | on screen 1.1 to 1.2 s after the first message |
+| Bundle | 40 MB universal (Adium.app: 64 MB) |
+| Scrolling frame rate | not measured |
 
 ## Things to know
 

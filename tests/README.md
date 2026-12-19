@@ -48,12 +48,13 @@ Scenarios (name one or more after the output folder to run only those):
 
 | Scenario | What it checks |
 | --- | --- |
-| `channel` | Join, topic, colors, a mention and its notification, Arabic text, `/me`, a private chat, joins and quits, `+o`, `/topic`, `/nick`, the menus' names, the About box, and that the support folder and logs are private |
+| `channel` | Join, topic, colors, a mention and its notification, Arabic text, `/me`, a `%_uptime` script keyword, a private chat, Get Info, joins and quits, `+o`, `/topic`, `/nick`, the menus' names, the About box, the General pane and log retention, that the support folder, logs and caches folder are private, and that nothing is written to Adium's caches |
 | `tls-trust` | A self-signed certificate stops the connection with an alert; Don't Connect leaves the account offline, Trust and Connect connects |
 | `sasl` | SASL PLAIN login to a registered account, confirmed by the server's WHOIS reply |
 | `bouncer` | soju history replay: each message once, in order, with no events or notifications; a live mention after replay notifies |
 | `untrusted` | HTML, scripts and `javascript:` links from other users and in topics show as text; `irc://` links open channels, keyed channels and nicks; a link carrying CR LF is refused |
 | `busy` | 300 members and a burst of 1,000 messages; reports memory and CPU before, during and after |
+| `perf` | start-up time over six launches, then CPU and memory while idle in a channel for 60 s. Runs only when named; see [docs/performance.md](../docs/performance.md) |
 
 To run one scenario by hand:
 

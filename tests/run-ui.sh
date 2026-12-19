@@ -7,6 +7,9 @@
 # <out-dir>/home, so a run never reads or writes the real profile. The timeout is
 # kept by this shell: SIP strips DYLD_* variables when it execs a system binary
 # such as timeout(1) or perl, so the app has to be started from here.
+#
+# FADIM_TEST_HOME, when set, is used as the home folder instead and kept, so a
+# later run can start Fadim on the profile an earlier one left.
 set -eu
 
 app=$1
@@ -20,8 +23,10 @@ case "$out" in
 esac
 rm -rf "$out"
 mkdir -p "$out/home"
+home=${FADIM_TEST_HOME:-$out/home}
+mkdir -p "$home"
 
-CFFIXED_USER_HOME="$out/home" \
+CFFIXED_USER_HOME="$home" \
 FADIM_PROBE_SCRIPT="$script" \
 FADIM_PROBE_OUT="$out" \
 DYLD_INSERT_LIBRARIES="$probe" \
