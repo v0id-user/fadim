@@ -726,6 +726,44 @@ def scenario_busy(ctx) -> list[str]:
     return failures
 
 
+def scenario_stall(ctx) -> list[str]:
+    """Fadim's main thread stops for 8 seconds while 3,000 long messages arrive, as on a slow machine
+    drawing a burst. The server must not drop Fadim for reading too slowly, and every message must
+    show once the thread is back."""
+    failures: list[str] = []
+    count = 3000
+    ergo = ctx.ergo()
+    peer = ctx.peer("peer", ergo.port)
+    peer.send("JOIN #stall")
+    peer.expect(lambda l: " 366 peer #stall " in l, "NAMES end")
+    app = ctx.app(probe_script(
+        f"irc-account fadimstall 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #stall",
+        "wait-participant #stall 20 peer",
+        "signal blocking",
+        "block-main 8",
+        f"wait-text #stall 120 stall {count} end",
+        "expect-count #stall 1 stall 1500 end",
+        debug_log=False,
+    ), limit=200)
+    try:
+        ctx.wait_signal("blocking", 30)
+        filler = "x" * 380
+        for n in range(1, count + 1):
+            peer.send(f"PRIVMSG #stall :stall {n} end {filler}")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    server_log = (ergo.dir / "ergo.log").read_text(errors="replace")
+    if "SendQ exceeded" in server_log:
+        failures.append("the server dropped Fadim for reading too slowly (SendQ exceeded)")
+    return failures
+
+
 def scenario_perf(ctx) -> list[str]:
     """Start-up time, then memory and CPU while connected to one quiet channel. Not part of the default
     run: it takes about two minutes. Measure a release build (`make release`)."""
@@ -793,6 +831,7 @@ SCENARIOS = {
     "bouncer": (scenario_bouncer, ["ergo", "soju", "sojudb"]),
     "untrusted": (scenario_untrusted, ["ergo"]),
     "busy": (scenario_busy, ["ergo"]),
+    "stall": (scenario_stall, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {

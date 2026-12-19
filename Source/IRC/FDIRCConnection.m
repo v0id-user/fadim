@@ -7,6 +7,7 @@
 #import "FDIRCConnection.h"
 #import <Network/Network.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <stdatomic.h>
 
 NSErrorDomain const FDIRCConnectionErrorDomain = @"FDIRCConnectionErrorDomain";
 
@@ -15,6 +16,10 @@ NSErrorDomain const FDIRCConnectionErrorDomain = @"FDIRCConnectionErrorDomain";
 static const NSUInteger FDMaximumLineLength = 16384;
 // How long the network may stay unusable before the connection is given up for a new one.
 static const NSTimeInterval FDViabilityGrace = 20.0;
+// Received bytes waiting for the delegate's queue. Reading pauses above this and resumes below half
+// of it, so a server cannot make us hold more than about this much, while a slow interface never
+// stops the socket from being drained for long enough for the server to drop us.
+static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 
 @implementation FDIRCTrustFailure
 @end
@@ -27,7 +32,10 @@ static const NSTimeInterval FDViabilityGrace = 20.0;
 
 @implementation FDIRCConnection {
 	dispatch_queue_t _queue;
+	dispatch_queue_t _networkQueue;
 	dispatch_queue_t _verifyQueue;
+	_Atomic(NSUInteger) _unreadBytes;
+	BOOL _receivePaused; // only touched on _networkQueue
 	nw_connection_t _connection;
 	NSMutableData *_buffer;
 	NSSet<NSString *> *_pinnedFingerprints;
@@ -50,6 +58,7 @@ static const NSTimeInterval FDViabilityGrace = 20.0;
 		_useTLS = useTLS;
 		_pinnedFingerprints = [pinnedFingerprints copy];
 		_queue = queue;
+		_networkQueue = dispatch_queue_create("io.github.v0id-user.fadim.irc-network", DISPATCH_QUEUE_SERIAL);
 		_verifyQueue = dispatch_queue_create("io.github.v0id-user.fadim.tls-verify", DISPATCH_QUEUE_SERIAL);
 		_buffer = [NSMutableData data];
 		_connectTimeout = 30.0;
@@ -151,14 +160,17 @@ static const NSTimeInterval FDViabilityGrace = 20.0;
 	NSAssert(!_connection, @"open called twice");
 	nw_endpoint_t endpoint = nw_endpoint_create_host(self.host.UTF8String, [NSString stringWithFormat:@"%u", self.port].UTF8String);
 	_connection = nw_connection_create(endpoint, [self parameters]);
-	nw_connection_set_queue(_connection, _queue);
+	// The connection lives on its own queue, so reading never waits for the delegate's queue (the main
+	// thread, busy drawing a burst of messages). Everything the delegate sees is handed to _queue, in order.
+	nw_connection_set_queue(_connection, _networkQueue);
 
 	__weak FDIRCConnection *weakSelf = self;
+	dispatch_queue_t queue = _queue;
 	nw_connection_set_state_changed_handler(_connection, ^(nw_connection_state_t state, nw_error_t error) {
-		[weakSelf connectionStateChanged:state error:error];
+		dispatch_async(queue, ^{ [weakSelf connectionStateChanged:state error:error]; });
 	});
 	nw_connection_set_viability_changed_handler(_connection, ^(bool viable) {
-		[weakSelf viabilityChanged:viable];
+		dispatch_async(queue, ^{ [weakSelf viabilityChanged:viable]; });
 	});
 
 	_connectTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
@@ -282,30 +294,53 @@ static const NSTimeInterval FDViabilityGrace = 20.0;
 	dispatch_resume(_viabilityTimer);
 }
 
+/// Reads until the connection ends. The completion runs on _networkQueue; data and the end go to _queue.
 - (void)receive
 {
 	__weak FDIRCConnection *weakSelf = self;
+	dispatch_queue_t queue = _queue;
 	nw_connection_receive(_connection, 1, 65536, ^(dispatch_data_t content, nw_content_context_t context, bool isComplete, nw_error_t error) {
 		FDIRCConnection *strongSelf = weakSelf;
-		if (!strongSelf || strongSelf->_closed) return;
+		if (!strongSelf) return;
 		if (content) {
-			dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *buffer, size_t size) {
-				[strongSelf->_buffer appendBytes:buffer length:size];
-				return true;
-			});
-			[strongSelf drainLines];
-			if (strongSelf->_closed) return;
+			atomic_fetch_add(&strongSelf->_unreadBytes, dispatch_data_get_size(content));
+			dispatch_async(queue, ^{ [weakSelf takeData:content]; });
 		}
-		if (error) {
-			[strongSelf failWithError:[strongSelf errorFromNetworkError:error]];
-		} else if (isComplete && !content) {
-			[strongSelf failWithError:[strongSelf errorFromNetworkError:nil]];
-		} else if (isComplete) {
-			[strongSelf failWithError:[strongSelf errorFromNetworkError:nil]];
+		if (error || isComplete) {
+			dispatch_async(queue, ^{
+				FDIRCConnection *connection = weakSelf;
+				[connection failWithError:[connection errorFromNetworkError:error]];
+			});
+		} else if (atomic_load(&strongSelf->_unreadBytes) > FDMaximumUnreadBytes) {
+			strongSelf->_receivePaused = YES;
 		} else {
 			[strongSelf receive];
 		}
 	});
+}
+
+/// On _queue: hands the complete lines in content to the delegate, then resumes reading if it was paused.
+- (void)takeData:(dispatch_data_t)content
+{
+	size_t size = dispatch_data_get_size(content);
+	if (!_closed) {
+		dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *buffer, size_t length) {
+			[self->_buffer appendBytes:buffer length:length];
+			return true;
+		});
+		[self drainLines];
+	}
+	NSUInteger unread = atomic_fetch_sub(&_unreadBytes, size) - size;
+	if (!_closed && unread < FDMaximumUnreadBytes / 2) {
+		__weak FDIRCConnection *weakSelf = self;
+		dispatch_async(_networkQueue, ^{
+			FDIRCConnection *strongSelf = weakSelf;
+			if (strongSelf && strongSelf->_receivePaused) {
+				strongSelf->_receivePaused = NO;
+				[strongSelf receive];
+			}
+		});
+	}
 }
 
 - (void)drainLines
@@ -338,8 +373,13 @@ static const NSTimeInterval FDViabilityGrace = 20.0;
 	[data appendBytes:"\r\n" length:2];
 	dispatch_data_t content = dispatch_data_create(data.bytes, data.length, _queue, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
 	__weak FDIRCConnection *weakSelf = self;
+	dispatch_queue_t queue = _queue;
 	nw_connection_send(_connection, content, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t error) {
-		if (error) [weakSelf failWithError:[weakSelf errorFromNetworkError:error]];
+		if (!error) return;
+		dispatch_async(queue, ^{
+			FDIRCConnection *connection = weakSelf;
+			[connection failWithError:[connection errorFromNetworkError:error]];
+		});
 	});
 }
 

@@ -40,6 +40,7 @@
  *   save-text <chat> <file>           write the message view's text to the out folder
  *   stats <label>                     report memory footprint and CPU time used so far
  *   startup                           report the seconds from process start to Fadim's "finished loading"
+ *   block-main <s>                    keep the main thread busy for that long, as a slow machine would
  *   events                            report the contact-alert events generated so far
  *   reset-events
  *   expect-events <eventID> <n>       fail unless the event was generated n times
@@ -455,6 +456,8 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		getrusage(RUSAGE_SELF, &usage);
 		double cpu = usage.ru_utime.tv_sec + usage.ru_utime.tv_usec / 1e6 + usage.ru_stime.tv_sec + usage.ru_stime.tv_usec / 1e6;
 		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs", argument, footprint / 1048576.0, cpu]);
+	} else if ([command isEqualToString:@"block-main"]) {
+		[NSThread sleepForTimeInterval:argument.doubleValue];
 	} else if ([command isEqualToString:@"startup"]) {
 		if (gLoadedAfter <= 0) FDFail(@"Fadim never posted AIApplicationDidFinishLoading");
 		else FDReport([NSString stringWithFormat:@"startup %.3fs", gLoadedAfter]);
