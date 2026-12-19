@@ -859,6 +859,17 @@ def scenario_channel(ctx) -> list[str]:
         "signal peer2-seen",
         "wait-text #fadim 20 peer2 quit",
         "expect-no-participant #fadim peer2",
+        # Display > Show Join/Leave Messages, turned off for this channel: a join changes the member
+        # list but says nothing in the chat; turned on again, the next quit shows.
+        "activate #fadim",
+        "menu Display/Show Join/Leave Messages",
+        "signal joins-hidden",
+        "wait-participant #fadim 20 peer3",
+        "wait 1",
+        "expect-no-text #fadim peer3 (~u@127.0.0.1) joined",
+        "menu Display/Show Join/Leave Messages",
+        "signal joins-shown",
+        "wait-text #fadim 20 peer3 quit",
         "wait-text #fadim 20 sets mode +o fadimuser",
         "expect-flag #fadim fadimuser op",
         "irc-type #fadim /topic Topic from Fadim",
@@ -926,6 +937,14 @@ def scenario_channel(ctx) -> list[str]:
         ctx.wait_signal("peer2-seen", 30)
         other.send("QUIT :peer2 leaving")
         other.sock.close()
+
+        ctx.wait_signal("joins-hidden", 30)
+        third = ctx.peer("peer3", ergo.port)
+        third.send("JOIN #fadim")
+        third.expect(lambda l: " 366 peer3 #fadim " in l, "peer3 joined")
+        ctx.wait_signal("joins-shown", 30)
+        third.send("QUIT :peer3 leaving")
+        third.sock.close()
 
         peer.send("MODE #fadim +o fadimuser")
         peer.expect(lambda l: l.startswith(":fadimuser!") and "TOPIC #fadim :Topic from Fadim" in l, "topic from Fadim")

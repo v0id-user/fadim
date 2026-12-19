@@ -315,15 +315,23 @@ static NSMenuItem *FDMenuItem(NSString *path)
 {
 	NSMenu *menu = [NSApp mainMenu];
 	NSMenuItem *item = nil;
-	for (NSString *title in [path componentsSeparatedByString:@"/"]) {
+	NSArray<NSString *> *parts = [path componentsSeparatedByString:@"/"];
+	// A title can hold a slash itself ("Show Join/Leave Messages"): each level takes the fewest parts that
+	// name one of its items.
+	for (NSUInteger first = 0; first < parts.count; ) {
 		if (!menu) return nil;
 		[menu update];
 		item = nil;
-		for (NSMenuItem *candidate in menu.itemArray) {
-			if ([candidate.title isEqualToString:title]) { item = candidate; break; }
+		NSUInteger last = first;
+		for (; last < parts.count && !item; last++) {
+			NSString *title = [[parts subarrayWithRange:NSMakeRange(first, last - first + 1)] componentsJoinedByString:@"/"];
+			for (NSMenuItem *candidate in menu.itemArray) {
+				if ([candidate.title isEqualToString:title]) { item = candidate; break; }
+			}
 		}
 		if (!item) return nil;
 		menu = item.submenu;
+		first = last;
 	}
 	return item;
 }
