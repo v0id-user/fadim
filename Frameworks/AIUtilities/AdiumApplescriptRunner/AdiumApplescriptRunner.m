@@ -67,11 +67,12 @@ static NSString *const FDCallHandler =
 
 	NSTask *task = [[[NSTask alloc] init] autorelease];
 	NSPipe *output = [NSPipe pipe];
+	NSPipe *errors = [NSPipe pipe];
 	[task setExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/osascript"]];
 	[task setArguments:taskArguments];
 	[task setStandardInput:[NSFileHandle fileHandleWithNullDevice]];
 	[task setStandardOutput:output];
-	[task setStandardError:[NSFileHandle fileHandleWithNullDevice]];
+	[task setStandardError:errors];
 
 	NSError *error = nil;
 	if (![task launchAndReturnError:&error]) {
@@ -80,15 +81,28 @@ static NSString *const FDCallHandler =
 		return;
 	}
 
-	// Read until the script closes its output, so a long result cannot fill the pipe and stall it.
-	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+	// Read both outputs to the end at the same time, so neither can fill its pipe and stall the script.
+	dispatch_queue_t queue = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+	dispatch_async(queue, ^{
+		__block NSData *errorData = nil;
+		dispatch_group_t reading = dispatch_group_create();
+		dispatch_group_async(reading, queue, ^{
+			errorData = [[[errors fileHandleForReading] readDataToEndOfFile] retain];
+		});
 		NSData *data = [[output fileHandleForReading] readDataToEndOfFile];
+		dispatch_group_wait(reading, DISPATCH_TIME_FOREVER);
+		dispatch_release(reading);
 		[task waitUntilExit];
+
 		NSString *result = nil;
 		if ([task terminationStatus] == 0) {
 			result = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
 			if ([result hasSuffix:@"\n"]) result = [result substringToIndex:[result length] - 1];
+		} else {
+			NSString *message = [[[NSString alloc] initWithData:errorData encoding:NSUTF8StringEncoding] autorelease];
+			NSLog(@"AppleScript %@ failed with status %d: %@", path, [task terminationStatus], message);
 		}
+		[errorData release];
 		finish(result);
 	});
 }
