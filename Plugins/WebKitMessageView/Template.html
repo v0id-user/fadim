@@ -240,7 +240,7 @@
 		//and resizing never count as scrolling up, so they do not stop it.
 		var followingBottom = true;
 		var lastScrollY = 0;
-		window.addEventListener('scroll', function() {
+		function noteScrollPosition() {
 			var distanceFromBottom = document.body.scrollHeight - (window.scrollY + window.innerHeight);
 			if (distanceFromBottom <= 8) {
 				followingBottom = true;
@@ -248,8 +248,11 @@
 				followingBottom = false;
 			}
 			lastScrollY = window.scrollY;
-		}, {passive: true});
+		}
+		window.addEventListener('scroll', noteScrollPosition, {passive: true});
 		function nearBottom() {
+			//The scroll event comes with the next frame; a message can arrive before it.
+			noteScrollPosition();
 			return followingBottom;
 		}
 		function scrollToBottom() {
