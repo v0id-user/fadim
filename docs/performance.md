@@ -26,12 +26,14 @@ notification, after which the contact list and menus are ready.
 
 | Launch | Time |
 | --- | --- |
-| First run of a freshly built binary | 1.80 s |
-| First launch on an empty profile | 0.42 s |
-| Later launches | median 0.31 s (0.30 to 0.32 s) |
+| First launch: newly signed copy, empty profile | 0.97 s and 1.80 s in two runs |
+| First launch: a copy that had run before, empty profile | 0.42 s, in one run |
+| Later launches | median 0.30 to 0.31 s (0.28 to 0.34 s) over three runs |
 
-The first run of a new binary was measured once. The extra 1.4 s is consistent
-with macOS checking new code on its first run, but that was not confirmed.
+The harness runs a freshly signed copy of the app each time (see
+tests/README.md), so its first launch includes whatever macOS does the first time
+new code runs. The 0.42 s launch is from a run on a copy that had already run;
+the gap fits first-run checks, but that was not confirmed.
 Right after launch Fadim's memory footprint is 47 MB and it has used 0.25 s of
 CPU.
 

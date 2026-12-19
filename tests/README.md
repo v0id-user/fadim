@@ -26,8 +26,13 @@ IRC servers it starts on 127.0.0.1, drives a scripted second client on the same
 server, and checks what Fadim shows and sends. Nothing leaves the machine and no real
 account or credential is used.
 
-Each run gets a throwaway home folder (`CFFIXED_USER_HOME`), so Fadim's settings,
-logs and caches go there and never into your own profile. Passwords are given to
+Each run gets a throwaway home folder (`CFFIXED_USER_HOME`), so Fadim's support
+folder, logs and caches go there and never into your own profile. macOS keeps an
+app's preferences in your real `~/Library/Preferences` under its bundle identifier
+whatever the home folder is, so the tests run a copy of the app named
+`io.github.v0id-user.fadim.tests`. Its preferences are cleared before each fresh
+launch and removed when the run ends; the settings of a Fadim you use are never
+read or written. Passwords are given to
 the account in memory only, so nothing is written to your Keychain. Notifications
 are recorded by the probe instead of being shown, so a run never asks for
 notification permission.

@@ -160,7 +160,7 @@ Measured on the release build; method and details in docs/performance.md.
 | Measure | Result |
 | --- | --- |
 | Start-up, later launches | median 0.31 s |
-| Start-up, empty profile | 0.42 s |
+| Start-up, empty profile | 0.42 s; 0.97 to 1.80 s when the binary has never run |
 | Idle in a channel | 0.03 to 0.05% of one core, 64 to 66 MB |
 | 1,000-message burst in a 300-member channel | on screen 1.1 to 1.2 s after the first message |
 | Bundle | 40 MB universal (Adium.app: 64 MB) |

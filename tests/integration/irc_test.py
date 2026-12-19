@@ -17,6 +17,7 @@ server is missing is reported as SKIP, never as a pass.
 from __future__ import annotations
 
 import os
+import plistlib
 import selectors
 import shutil
 import socket
@@ -277,6 +278,37 @@ class App:
     def finish(self) -> tuple[int, str]:
         output, _ = self.proc.communicate()
         return self.proc.returncode, output
+
+
+# macOS keeps an app's preferences in the real ~/Library/Preferences under its bundle identifier,
+# whatever CFFIXED_USER_HOME says. The tests therefore run a copy of the app with an identifier of
+# its own, so they never read or write the settings of a Fadim the user runs, and clear its
+# preferences before each fresh launch.
+TEST_BUNDLE_ID = "io.github.v0id-user.fadim.tests"
+
+
+def make_test_copy(app: Path, out: Path) -> Path:
+    copy = out / "Fadim-tests.app"
+    shutil.rmtree(copy, ignore_errors=True)
+    # An APFS clone costs no space; copy outright where cloning is not possible.
+    if subprocess.run(["cp", "-cR", str(app), str(copy)], capture_output=True).returncode != 0:
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(app, copy, symlinks=True)
+    info_path = copy / "Contents" / "Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    info["CFBundleIdentifier"] = TEST_BUNDLE_ID
+    info_path.write_bytes(plistlib.dumps(info))
+    # codesign refuses files that carry extended attributes, which a clone keeps.
+    subprocess.run(["xattr", "-cr", str(copy)], check=True, capture_output=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(copy)],
+                   check=True, capture_output=True)
+    return copy
+
+
+def clear_test_preferences(remove_file: bool = False) -> None:
+    subprocess.run(["defaults", "delete", TEST_BUNDLE_ID], capture_output=True)
+    if remove_file:
+        (Path.home() / "Library" / "Preferences" / f"{TEST_BUNDLE_ID}.plist").unlink(missing_ok=True)
 
 
 def probe_script(*lines: str, debug_log: bool = True) -> str:
@@ -804,6 +836,9 @@ class Context:
         return crowd
 
     def app(self, script: str, limit: int = 120, home: Path | None = None) -> App:
+        # A launch on a kept home continues from the preferences the last one left.
+        if home is None or not home.exists():
+            clear_test_preferences()
         return App(self.app_path, self.probe, self.out / "app", script, limit, home)
 
     def wait_signal(self, name: str, timeout: float) -> None:
@@ -840,6 +875,7 @@ def main() -> int:
     app, probe, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
     names = sys.argv[4:] or list(SCENARIOS)
     out.mkdir(parents=True, exist_ok=True)
+    app = make_test_copy(app, out)
     results = []
     for name in names:
         run, tools = {**SCENARIOS, **EXTRA_SCENARIOS}[name]
@@ -867,6 +903,8 @@ def main() -> int:
         (scenario_out / "result.txt").write_text("\n".join([verdict, *failures, "", *report]) + "\n")
         for failure in failures:
             print(f"  {name}: {failure}")
+    clear_test_preferences(remove_file=True)
+    shutil.rmtree(app, ignore_errors=True)
     for name, verdict, detail in results:
         print(f"{verdict:4} {name} ({detail})")
     return 0 if all(verdict != "FAIL" for _, verdict, _ in results) else 1

@@ -3,8 +3,10 @@
 #
 #   tests/run-ui.sh <Fadim.app> <probe.dylib> <script> <out-dir> [timeout-seconds]
 #
-# CFFIXED_USER_HOME points Fadim's Application Support, caches and preferences at
-# <out-dir>/home, so a run never reads or writes the real profile. The timeout is
+# CFFIXED_USER_HOME points Fadim's Application Support, caches and logs at
+# <out-dir>/home. Preferences stay in the real ~/Library/Preferences under the
+# app's bundle identifier, so give this script a copy with its own identifier, as
+# tests/integration/run.sh does, to keep a real Fadim's settings out of it. The timeout is
 # kept by this shell: SIP strips DYLD_* variables when it execs a system binary
 # such as timeout(1) or perl, so the app has to be started from here.
 #
