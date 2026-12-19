@@ -555,6 +555,12 @@ def scenario_channel(ctx) -> list[str]:
     for unwanted in ("Adium", "Check For Updates", "Donate", "Forums"):
         if unwanted in menus:
             failures.append(f"a menu still shows {unwanted!r}")
+    # IRC cannot hide that someone is online; an Invisible status would only set an away message.
+    status_menu = menus.split("\nStatus\n", 1)[1].split("\nContact\n", 1)[0] if "\nStatus\n" in menus else ""
+    if not status_menu:
+        failures.append("the Status menu is missing")
+    elif "Invisible" in status_menu:
+        failures.append("the Status menu offers Invisible")
 
     # Logs and settings must be private to the user.
     support = ctx.out / "app" / "home" / "Library" / "Application Support" / "Fadim"

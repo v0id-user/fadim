@@ -753,11 +753,14 @@ static 	NSMutableSet			*temporaryStateArray = nil;
 	return [[[self builtInStateArray] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"statusType == %i",AIAwayStatusType]] objectAtIndex:0];
 }
 /**
- * @brief Returns the built in invisible status
+ * @brief The status to use where an invisible one is asked for: the built in away status
+ *
+ * IRC cannot hide that a user is online, so Fadim offers no invisible status. A script that asks for one,
+ * or a status of that type from elsewhere, gets away instead, which is what an IRC server would show.
  */
 - (AIStatus *)invisibleStatus
 {
-	return [[[self builtInStateArray] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"statusType == %i",AIInvisibleStatusType]] objectAtIndex:0];
+	return [self awayStatus];
 }
 /**
  * @brief Returns the built in offline status
