@@ -507,9 +507,13 @@ class FaultProxy:
         self.note("listening")
 
     def refuse(self) -> None:
-        """Stop listening: new connections are refused, as by a server that is down."""
+        """Stop listening: new connections are refused from now on, as by a server that is down. The
+        listening sockets close here, not when their threads next look, so no connection made after
+        this returns is accepted."""
         with self.lock:
-            self.listeners = []
+            listeners, self.listeners = self.listeners, []
+            for listener in listeners:
+                listener.close()
         self.note("refusing")
 
     def _accept(self, listener: socket.socket) -> None:
@@ -2567,8 +2571,9 @@ def scenario_sts(ctx) -> list[str]:
     closes and reconnects over TLS to the advertised port; there, a certificate the system does not
     trust is refused with no way to accept it, and a fingerprint the user pinned is accepted. The
     policy then holds across a relaunch: no plaintext connection is made, and when TLS cannot be
-    reached Fadim does not fall back to plaintext. When the server advertises a duration of 0, the
-    policy ends and the next connect starts with plaintext again."""
+    reached (every connection to it is reset) Fadim keeps trying TLS and does not fall back to
+    plaintext. When the server advertises a duration of 0, the policy ends and the next connect
+    starts with plaintext again."""
     # Relays in front of both ports count connections and keep what Fadim sent on each.
     plain = FaultProxy(ctx.work, "plain-relay", 0)
     secure = FaultProxy(ctx.work, "tls-relay", 0)
@@ -2636,10 +2641,11 @@ def scenario_sts(ctx) -> list[str]:
         "irc-connect",
         "wait 6",
         "expect-no-alert can't verify the identity",
-        "signal tried",
-        "wait-file 30 duration-zero",
+        # Stop trying before TLS is back, so no attempt of this connect reaches the server later.
         "irc-disconnect",
         "wait-offline 10",
+        "signal tried",
+        "wait-file 30 duration-zero",
         "irc-connect",
         "wait-online 30",
         "irc-disconnect",
@@ -2653,13 +2659,20 @@ def scenario_sts(ctx) -> list[str]:
         ctx.wait_signal("offline", 40)
         if len(plain.from_client) != 1:
             failures.append(f"after a relaunch Fadim used plaintext despite the policy: {len(plain.from_client)} plaintext connections")
-        secure.refuse()
+        relayed = len(secure.from_client)
+        down = time.time()
+        secure.resetting = True
         ctx.go("tls-down")
         ctx.wait_signal("tried", 30)
+        secure.resetting = False
+        if not secure.attempts_since(down):
+            failures.append("with TLS unreachable Fadim never tried to reach it")
+        if len(secure.from_client) != relayed:
+            failures.append("a TLS connection got through while every one was reset")
         if len(plain.from_client) != 1:
             failures.append(f"with TLS unreachable Fadim fell back to plaintext: {len(plain.from_client)} plaintext connections")
-        secure.listen()
-        # The server now says the policy is over.
+        # The server now says the policy is over. Fadim has no connection open, so the next connect
+        # is the first to hear it.
         config_path = ergo.dir / "ircd.yaml"
         config = yaml.safe_load(config_path.read_text())
         config["server"]["sts"]["duration"] = "0"
