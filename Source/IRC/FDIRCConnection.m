@@ -58,7 +58,9 @@ static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 		_useTLS = useTLS;
 		_pinnedFingerprints = [pinnedFingerprints copy];
 		_queue = queue;
-		_networkQueue = dispatch_queue_create("io.github.v0id-user.fadim.irc-network", DISPATCH_QUEUE_SERIAL);
+		// Reading is what the user waits for: keep it ahead of busy drawing and background work.
+		dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+		_networkQueue = dispatch_queue_create("io.github.v0id-user.fadim.irc-network", attributes);
 		_verifyQueue = dispatch_queue_create("io.github.v0id-user.fadim.tls-verify", DISPATCH_QUEUE_SERIAL);
 		_buffer = [NSMutableData data];
 		_connectTimeout = 30.0;
@@ -303,8 +305,15 @@ static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 		FDIRCConnection *strongSelf = weakSelf;
 		if (!strongSelf) return;
 		if (content) {
-			atomic_fetch_add(&strongSelf->_unreadBytes, dispatch_data_get_size(content));
-			dispatch_async(queue, ^{ [weakSelf takeData:content]; });
+			// Copy the bytes and let Network.framework have its buffers back now: held until the delegate's
+			// queue gets to them, they keep the receive window shut and the server's queue fills anyway.
+			NSMutableData *bytes = [NSMutableData dataWithCapacity:dispatch_data_get_size(content)];
+			dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *buffer, size_t size) {
+				[bytes appendBytes:buffer length:size];
+				return true;
+			});
+			atomic_fetch_add(&strongSelf->_unreadBytes, bytes.length);
+			dispatch_async(queue, ^{ [weakSelf takeData:bytes]; });
 		}
 		if (error || isComplete) {
 			dispatch_async(queue, ^{
@@ -319,15 +328,12 @@ static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 	});
 }
 
-/// On _queue: hands the complete lines in content to the delegate, then resumes reading if it was paused.
-- (void)takeData:(dispatch_data_t)content
+/// On _queue: hands the complete lines in bytes to the delegate, then resumes reading if it was paused.
+- (void)takeData:(NSData *)bytes
 {
-	size_t size = dispatch_data_get_size(content);
+	NSUInteger size = bytes.length;
 	if (!_closed) {
-		dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *buffer, size_t length) {
-			[self->_buffer appendBytes:buffer length:length];
-			return true;
-		});
+		[_buffer appendData:bytes];
 		[self drainLines];
 	}
 	NSUInteger unread = atomic_fetch_sub(&_unreadBytes, size) - size;

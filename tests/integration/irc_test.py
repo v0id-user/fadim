@@ -729,7 +729,8 @@ def scenario_busy(ctx) -> list[str]:
 def scenario_stall(ctx) -> list[str]:
     """Fadim's main thread stops for 8 seconds while 3,000 long messages arrive, as on a slow machine
     drawing a burst. The server must not drop Fadim for reading too slowly, and every message must
-    show once the thread is back."""
+    show once the thread is back. The flood is paced at about 8 MB/s: unpaced, it outruns the
+    server's 96 KB send queue whenever any reader pauses for a few milliseconds."""
     failures: list[str] = []
     count = 3000
     ergo = ctx.ergo()
@@ -754,6 +755,8 @@ def scenario_stall(ctx) -> list[str]:
         filler = "x" * 380
         for n in range(1, count + 1):
             peer.send(f"PRIVMSG #stall :stall {n} end {filler}")
+            if n % 100 == 0:
+                time.sleep(0.005)
     except Failure as error:
         failures.append(str(error))
     status, output = app.finish()
