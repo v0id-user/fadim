@@ -166,8 +166,8 @@ Measured on the release build; method and details in docs/performance.md.
 | --- | --- |
 | Start-up, later launches | median 0.31 s |
 | Start-up, empty profile | 0.42 s; 0.97 to 1.80 s when the binary has never run |
-| Idle in a channel | 0.03 to 0.05% of one core, 64 to 66 MB |
-| 1,000-message burst in a 300-member channel | on screen 1.1 to 1.2 s after the first message |
+| Idle in a channel | 0.05 to 0.15% of one core; Fadim 61 to 68 MB, plus 15 to 16 MB for the message view's WebContent process |
+| 1,000-message burst in a 300-member channel | the last message on screen 0.2 to 0.5 s after it was sent |
 | Bundle | 40 MB universal (Adium.app: 64 MB) |
 | Scrolling frame rate | not measured |
 
