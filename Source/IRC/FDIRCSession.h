@@ -178,6 +178,8 @@ typedef NS_ENUM(NSInteger, FDIRCEventType) {
 - (void)session:(FDIRCSession *)session logLine:(NSString *)line outgoing:(BOOL)outgoing;
 /// A TLS connection's server said every connection to it must use TLS for this many seconds (0: no longer).
 - (void)session:(FDIRCSession *)session requiresSecureConnectionsFor:(NSTimeInterval)duration;
+/// The lines that arrived together, and every event they made, have all been handled.
+- (void)sessionDidHandleReceivedLines:(FDIRCSession *)session;
 @end
 
 @interface FDIRCSession : NSObject <FDIRCConnectionDelegate>
@@ -190,6 +192,8 @@ typedef NS_ENUM(NSInteger, FDIRCEventType) {
 @property (nonatomic, readonly, nullable) FDIRCConnection *connection;
 
 @property (nonatomic, readonly) BOOL connected;
+/// YES while lines that arrived together are being handled; sessionDidHandleReceivedLines: follows them.
+@property (nonatomic, readonly) BOOL handlingReceivedLines;
 /// What this TLS connection's server last said about requiring TLS (sts), in seconds; nil if nothing.
 @property (nonatomic, readonly, nullable) NSNumber *secureConnectionDuration;
 @property (nonatomic, readonly) BOOL registered;

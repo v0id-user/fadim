@@ -36,6 +36,9 @@ typedef NS_ENUM(NSInteger, FDIRCConnectionErrorCode) {
 /// One line without its line ending, as raw bytes; the session decodes the text.
 - (void)connection:(FDIRCConnection *)connection didReceiveLine:(NSData *)line;
 - (void)connection:(FDIRCConnection *)connection didCloseWithError:(nullable NSError *)error;
+@optional
+/// After the lines that arrived together have all gone to connection:didReceiveLine:.
+- (void)connectionDidReceiveLines:(FDIRCConnection *)connection;
 @end
 
 /*!

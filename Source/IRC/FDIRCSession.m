@@ -406,11 +406,20 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 
 - (void)connection:(FDIRCConnection *)connection didReceiveLine:(NSData *)data
 {
+	_handlingReceivedLines = YES;
 	_lastReceived = CFAbsoluteTimeGetCurrent();
 	_pingOutstanding = NO;
 	NSString *line = [self decode:data];
 	if (!line) return;
 	[self handleLine:line];
+}
+
+- (void)connectionDidReceiveLines:(FDIRCConnection *)connection
+{
+	if (!_handlingReceivedLines) return;
+	_handlingReceivedLines = NO;
+	id<FDIRCSessionDelegate> delegate = self.delegate;
+	if ([delegate respondsToSelector:@selector(sessionDidHandleReceivedLines:)]) [delegate sessionDidHandleReceivedLines:self];
 }
 
 - (void)connection:(FDIRCConnection *)connection didCloseWithError:(nullable NSError *)error

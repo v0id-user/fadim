@@ -16,6 +16,9 @@
 // Move last-seen forward for each delivered message, as ESIRCAccount does.
 @property (nonatomic) BOOL updatesLastSeen;
 @property (nonatomic) NSMutableArray<NSNumber *> *secureDurations;
+// For each event, whether the session said lines that arrived together were still being handled.
+@property (nonatomic) NSMutableArray<NSNumber *> *eventsDuringReads;
+@property (nonatomic) NSInteger readsHandled;
 @end
 
 /// Stands in for the socket: every line the session writes lands in the recorder, unredacted.
@@ -41,6 +44,7 @@
 		_lastSeen = [NSMutableDictionary dictionary];
 		_lastSeenIDs = [NSMutableDictionary dictionary];
 		_secureDurations = [NSMutableArray array];
+		_eventsDuringReads = [NSMutableArray array];
 	}
 	return self;
 }
@@ -52,7 +56,12 @@
 	[self.messages addObject:message];
 	if (self.updatesLastSeen && message.date) self.lastSeen[message.conversation.lowercaseString] = message.date;
 }
-- (void)session:(FDIRCSession *)session didReceiveEvent:(FDIRCEvent *)event { [self.events addObject:event]; }
+- (void)session:(FDIRCSession *)session didReceiveEvent:(FDIRCEvent *)event
+{
+	[self.events addObject:event];
+	[self.eventsDuringReads addObject:@(session.handlingReceivedLines)];
+}
+- (void)sessionDidHandleReceivedLines:(FDIRCSession *)session { self.readsHandled++; }
 - (void)session:(FDIRCSession *)session logLine:(NSString *)line outgoing:(BOOL)outgoing { if (outgoing) [self.logged addObject:line]; }
 - (void)session:(FDIRCSession *)session requiresSecureConnectionsFor:(NSTimeInterval)duration { [self.secureDurations addObject:@(duration)]; }
 - (NSDate *)session:(FDIRCSession *)session lastSeenDateForConversation:(NSString *)conversation { return self.lastSeen[conversation.lowercaseString]; }
@@ -716,6 +725,35 @@ FD_TEST(silentServerIsPingedOnceThenGivenUp)
 	FDExpect(recorder.disconnected);
 	FDExpectEqualObjects(recorder.disconnectError.domain, FDIRCSessionErrorDomain);
 	FDExpectEqual(recorder.disconnectError.code, (NSInteger)FDIRCSessionErrorPingTimedOut);
+}
+
+@interface FDIRCConnection (FDReadTesting)
+- (void)takeData:(NSData *)bytes;
+@end
+
+// What the account relies on to update a member list once per read, not once per line.
+FD_TEST(linesThatArriveTogetherAreAllHandledBeforeTheReadEnds)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	session.connection.delegate = session;
+	[session handleLine:@":me!me@h JOIN #fadim"];
+	[recorder.events removeAllObjects];
+	[recorder.eventsDuringReads removeAllObjects];
+
+	[session.connection takeData:[@":a!u@h JOIN #fadim\r\n:b!u@h JOIN #fadim\r\n:a!u@h PART #fadim\r\n:c!u@h JO" dataUsingEncoding:NSUTF8StringEncoding]];
+	FDExpectEqual(recorder.events.count, (NSUInteger)3);
+	FDExpectEqualObjects(recorder.eventsDuringReads, (@[@YES, @YES, @YES]));
+	FDExpectEqual(recorder.readsHandled, (NSInteger)1);
+	FDExpect(!session.handlingReceivedLines);
+
+	// The rest of a line is a read of its own; bytes with no complete line are not.
+	[session.connection takeData:[@"IN #fadim\r\n" dataUsingEncoding:NSUTF8StringEncoding]];
+	FDExpectEqual(recorder.events.count, (NSUInteger)4);
+	FDExpectEqual(recorder.readsHandled, (NSInteger)2);
+	[session.connection takeData:[@":d!u@h JO" dataUsingEncoding:NSUTF8StringEncoding]];
+	FDExpectEqual(recorder.readsHandled, (NSInteger)2);
+	FDExpect(!session.handlingReceivedLines);
 }
 
 FD_TEST(anyLineFromTheServerAnswersTheKeepalive)

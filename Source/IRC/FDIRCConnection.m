@@ -8,6 +8,7 @@
 #import <Network/Network.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <stdatomic.h>
+#import <os/lock.h>
 
 NSErrorDomain const FDIRCConnectionErrorDomain = @"FDIRCConnectionErrorDomain";
 
@@ -36,6 +37,11 @@ static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 	dispatch_queue_t _verifyQueue;
 	_Atomic(NSUInteger) _unreadBytes;
 	BOOL _receivePaused; // only touched on _networkQueue
+	// Bytes read and not yet taken on _queue. One block there takes all that came in before it ran, so lines
+	// that arrive while the app is busy are handled together.
+	os_unfair_lock _arrivedLock;
+	NSMutableData *_arrived;
+	BOOL _takeScheduled;
 	nw_connection_t _connection;
 	NSMutableData *_buffer;
 	NSSet<NSString *> *_pinnedFingerprints;
@@ -58,6 +64,8 @@ static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 		_useTLS = useTLS;
 		_pinnedFingerprints = [pinnedFingerprints copy];
 		_queue = queue;
+		_arrivedLock = OS_UNFAIR_LOCK_INIT;
+		_arrived = [NSMutableData data];
 		// Reading is what the user waits for: keep it ahead of busy drawing and background work.
 		dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
 		_networkQueue = dispatch_queue_create("io.github.v0id-user.fadim.irc-network", attributes);
@@ -307,13 +315,17 @@ static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 		if (content) {
 			// Copy the bytes and let Network.framework have its buffers back now: held until the delegate's
 			// queue gets to them, they keep the receive window shut and the server's queue fills anyway.
-			NSMutableData *bytes = [NSMutableData dataWithCapacity:dispatch_data_get_size(content)];
+			atomic_fetch_add(&strongSelf->_unreadBytes, dispatch_data_get_size(content));
+			os_unfair_lock_lock(&strongSelf->_arrivedLock);
+			NSMutableData *arrived = strongSelf->_arrived;
 			dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *buffer, size_t size) {
-				[bytes appendBytes:buffer length:size];
+				[arrived appendBytes:buffer length:size];
 				return true;
 			});
-			atomic_fetch_add(&strongSelf->_unreadBytes, bytes.length);
-			dispatch_async(queue, ^{ [weakSelf takeData:bytes]; });
+			BOOL schedule = !strongSelf->_takeScheduled;
+			strongSelf->_takeScheduled = YES;
+			os_unfair_lock_unlock(&strongSelf->_arrivedLock);
+			if (schedule) dispatch_async(queue, ^{ [weakSelf takeArrivedData]; });
 		}
 		if (error || isComplete) {
 			dispatch_async(queue, ^{
@@ -326,6 +338,17 @@ static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 			[strongSelf receive];
 		}
 	});
+}
+
+/// On _queue: takes every byte that has arrived so far.
+- (void)takeArrivedData
+{
+	os_unfair_lock_lock(&_arrivedLock);
+	NSData *bytes = _arrived;
+	_arrived = [NSMutableData data];
+	_takeScheduled = NO;
+	os_unfair_lock_unlock(&_arrivedLock);
+	[self takeData:bytes];
 }
 
 /// On _queue: hands the complete lines in bytes to the delegate, then resumes reading if it was paused.
@@ -354,16 +377,21 @@ static const NSUInteger FDMaximumUnreadBytes = 4 * 1024 * 1024;
 	const uint8_t *bytes = _buffer.bytes;
 	NSUInteger length = _buffer.length;
 	NSUInteger start = 0;
+	BOOL received = NO;
 	for (NSUInteger i = 0; i < length; i++) {
 		if (bytes[i] != '\n') continue;
 		NSUInteger end = i;
 		if (end > start && bytes[end - 1] == '\r') end--;
 		if (end > start) {
 			[self.delegate connection:self didReceiveLine:[NSData dataWithBytes:bytes + start length:end - start]];
-			if (_closed) return;
+			received = YES;
+			if (_closed) break;
 		}
 		start = i + 1;
 	}
+	id<FDIRCConnectionDelegate> delegate = self.delegate;
+	if (received && [delegate respondsToSelector:@selector(connectionDidReceiveLines:)]) [delegate connectionDidReceiveLines:self];
+	if (_closed) return;
 	if (start > 0) [_buffer replaceBytesInRange:NSMakeRange(0, start) withBytes:NULL length:0];
 	if (_buffer.length > FDMaximumLineLength) {
 		[self failWithError:[NSError errorWithDomain:FDIRCConnectionErrorDomain
