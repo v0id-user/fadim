@@ -122,6 +122,36 @@ FD_TEST(registersWithCapabilitiesAndEndsNegotiation)
 	FDExpectEqualObjects(session.nickname, @"me_");
 }
 
+FD_TEST(serverThatRejectsCAPIsRegisteredWithoutWaiting)
+{
+	// Servers from before IRCv3 answer CAP with 421 (unknown command) or 451 (not registered).
+	for (NSString *reply in @[@":old.example.net 421 * CAP :Unknown command", @":old.example.net 451 * CAP :You have not registered"]) {
+		FDRecorder *recorder = [[FDRecorder alloc] init];
+		FDIRCSession *session = MakeSession(recorder, nil);
+		[session connectionDidOpen:session.connection];
+		FDExpectEqual(recorder.sent.count, 1);
+		[session handleLine:reply];
+		FDExpect([recorder.sent containsObject:@"NICK me"]);
+		FDExpect([recorder.sent containsObject:@"USER me 0 * Me"]);
+		FDExpect(![recorder.sent containsObject:@"CAP END"]);
+		FDExpectEqual(recorder.events.count, 0);
+	}
+}
+
+FD_TEST(refusedCapabilitiesEndNegotiation)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, nil);
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":irc.example.net CAP * LS :server-time message-tags"];
+	FDExpect([recorder.sent containsObject:@"CAP REQ :server-time message-tags"]);
+	[session handleLine:@":irc.example.net CAP * NAK :server-time message-tags"];
+	FDExpectEqualObjects(recorder.sent.lastObject, @"CAP END");
+	[session handleLine:@":irc.example.net 001 me :Welcome"];
+	FDExpect(recorder.registered);
+	FDExpect(![session hasCapability:@"server-time"]);
+}
+
 FD_TEST(authenticatesWithSASLPlain)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];

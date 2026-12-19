@@ -1715,6 +1715,15 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 		case 375: [_motd removeAllObjects]; return;
 		case 372: [_motd addObject:message.lastParam ?: @""]; return;
 		case 376: case 422: [self finishMOTD]; return;
+		case 421: case 451:
+			// A server from before IRCv3 does not know CAP: register at once instead of waiting it out, and
+			// send it no CAP END, which it would only refuse again.
+			if (!_capLSDone && [second caseInsensitiveCompare:@"CAP"] == NSOrderedSame) {
+				_capEnded = YES;
+				[self finishCapabilityListing];
+				return;
+			}
+			break;
 		case 432: case 433: case 436: case 437:
 			if (!self.registered) {
 				self.nickname = [self nextNickAfterCollision];
