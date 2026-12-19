@@ -60,6 +60,18 @@ static const CGFloat FDRowHeight = 30.0;
 	return label;
 }
 
+/// Grow a view without moving its controls: the nib pins them to the top, so autoresizing would carry them
+/// up into the rows being made.
+- (void)growView:(NSView *)view by:(CGFloat)height
+{
+	BOOL autoresizes = view.autoresizesSubviews;
+	view.autoresizesSubviews = NO;
+	NSRect frame = view.frame;
+	frame.size.height += height;
+	view.frame = frame;
+	view.autoresizesSubviews = autoresizes;
+}
+
 /// Make room for a row at the bottom of a view, moving what is there up.
 - (CGFloat)openRowAtBottomOfView:(NSView *)view height:(CGFloat)height
 {
@@ -68,19 +80,15 @@ static const CGFloat FDRowHeight = 30.0;
 		frame.origin.y += height;
 		subview.frame = frame;
 	}
-	NSRect frame = view.frame;
-	frame.size.height += height;
-	view.frame = frame;
+	[self growView:view by:height];
 	return 0;
 }
 
 /// Make room for rows at the top of a view.
 - (CGFloat)openRowsAtTopOfView:(NSView *)view height:(CGFloat)height
 {
-	NSRect frame = view.frame;
-	CGFloat top = frame.size.height;
-	frame.size.height += height;
-	view.frame = frame;
+	CGFloat top = view.frame.size.height;
+	[self growView:view by:height];
 	return top;
 }
 
