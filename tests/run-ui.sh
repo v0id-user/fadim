@@ -38,8 +38,11 @@ pid=$!
 elapsed=0
 while kill -0 "$pid" 2>/dev/null; do
 	if [ "$elapsed" -ge "$limit" ]; then
+		# Where it is stuck, before it is stopped: every thread's stack, for the test output.
+		/usr/bin/sample "$pid" 2 -file "$out/hang-sample.txt" >/dev/null 2>&1 || true
 		kill "$pid" 2>/dev/null || true
 		echo "timeout after ${limit}s" >>"$out/report.txt"
+		[ -s "$out/hang-sample.txt" ] && echo "stacks at the timeout: $out/hang-sample.txt" >>"$out/report.txt"
 		break
 	fi
 	sleep 1

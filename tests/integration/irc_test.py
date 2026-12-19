@@ -929,13 +929,15 @@ def scenario_channel(ctx) -> list[str]:
     status, output = app.finish()
     ctx.record_app(status, output)
 
-    # The menus carry Fadim's name and nothing that links to Adium's services.
+    # The menus carry Fadim's name and nothing that links to Adium's services. The one item that
+    # names Adium is the import from it, in the File menu.
     menus = (ctx.out / "app" / "menus.txt").read_text() if (ctx.out / "app" / "menus.txt").exists() else ""
-    for wanted in ("About Fadim", "Hide Fadim", "Quit Fadim", "Fadim Help"):
+    for wanted in ("About Fadim", "Hide Fadim", "Quit Fadim", "Fadim Help", "Import from Adium…"):
         if wanted not in menus:
             failures.append(f"menu item {wanted!r} is missing")
+    shown = menus.replace("Import from Adium…", "", 1)
     for unwanted in ("Adium", "Check For Updates", "Donate", "Forums"):
-        if unwanted in menus:
+        if unwanted in shown:
             failures.append(f"a menu still shows {unwanted!r}")
     # IRC cannot hide that someone is online; an Invisible status would only set an away message.
     status_menu = menus.split("\nStatus\n", 1)[1].split("\nContact\n", 1)[0] if "\nStatus\n" in menus else ""
