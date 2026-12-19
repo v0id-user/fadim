@@ -29,6 +29,10 @@
 #define PREF_KEYPATH_LOGGER_ENABLE    PREF_GROUP_LOGGING @"." KEY_LOGGER_ENABLE
 #define PREF_KEYPATH_LOGGER_KEEP_DAYS PREF_GROUP_LOGGING @"." KEY_LOGGER_KEEP_DAYS
 
+/// Posted with an array of transcript paths, under the Logs folder, that appeared without Fadim
+/// writing them (an import): the logger indexes them, at once if the transcript viewer is open.
+#define FDTranscriptsAddedNotification	@"FDTranscriptsAddedNotification"
+
 #define XML_LOGGING_NAMESPACE         @"http://purl.org/net/ulf/ns/0.4-02"
 
 @class AIAccount, AIHTMLDecoder, AIChat, ISO8601DateFormatter;

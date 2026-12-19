@@ -308,6 +308,27 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 											 selector:@selector(showLogViewerAndReindex:)
 												 name:AIShowLogViewerAndReindexNotification
 											   object:nil];
+
+	[[NSNotificationCenter defaultCenter] addObserver:self
+											 selector:@selector(transcriptsAdded:)
+												 name:FDTranscriptsAddedNotification
+											   object:nil];
+}
+
+- (void)transcriptsAdded:(NSNotification *)notification
+{
+	NSString *base = [[self class] logBasePath];
+	for (NSString *path in notification.object) {
+		[self markLogDirtyAtPath:[base stringByAppendingPathComponent:path]];
+	}
+	[self _saveDirtyLogSet];
+	AILogViewerWindowController *viewer = [AILogViewerWindowController existingWindowController];
+	// An open viewer knows only the accounts and chats it found when it opened; search results in
+	// any other folder would be dropped.
+	[viewer rebuildIndices];
+	if (self.indexingAllowed && viewer) {
+		[self _cleanDirtyLogs];
+	}
 }
 
 - (void)uninstallPlugin
