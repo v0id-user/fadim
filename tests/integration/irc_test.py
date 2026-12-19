@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import selectors
 import shutil
 import socket
@@ -189,6 +190,88 @@ class Crowd:
                 pass
 
 
+class Blaster:
+    """A server for one client that registers Fadim, lets it join one channel, and then writes
+    lines as fast as Fadim reads them. It keeps no send queue of its own, so unlike a real
+    server it cannot drop a client that falls behind; it waits. That isolates how fast Fadim
+    consumes lines from what any server does under load."""
+
+    def __init__(self, work: Path):
+        self.dir = work / "blaster"
+        self.dir.mkdir(parents=True)
+        self.port = free_port()
+        self.listener = socket.create_server(("127.0.0.1", self.port))
+        self.joined = threading.Event()
+        self.conn: socket.socket | None = None
+        self.lock = threading.Lock()
+        self.log = (self.dir / "blaster.log").open("a", encoding="utf-8")
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _send(self, line: str) -> None:
+        self.log.write(f">> {line}\n")
+        self.log.flush()
+        with self.lock:
+            self.conn.sendall(line.encode() + b"\r\n")
+
+    def _serve(self) -> None:
+        self.conn, _ = self.listener.accept()
+        nick, user, registered, buffer = "", False, False, b""
+        while True:
+            try:
+                data = self.conn.recv(65536)
+            except OSError:
+                return
+            if not data:
+                return
+            buffer += data
+            while b"\r\n" in buffer:
+                raw, buffer = buffer.split(b"\r\n", 1)
+                line = raw.decode("utf-8", "replace")
+                self.log.write(f"<< {line}\n")
+                self.log.flush()
+                words = line.split(" ")
+                command, args = words[0].upper(), words[1:]
+                if command == "CAP" and args[:1] == ["LS"]:
+                    self._send(":blast.test CAP * LS :")
+                elif command == "NICK" and args:
+                    nick = args[0]
+                elif command == "USER":
+                    user = True
+                elif command == "PING":
+                    self._send(f":blast.test PONG blast.test {' '.join(args)}")
+                elif command == "JOIN" and args:
+                    channel = args[0]
+                    self._send(f":{nick}!u@127.0.0.1 JOIN {channel}")
+                    self._send(f":blast.test 353 {nick} = {channel} :{nick} blaster")
+                    self._send(f":blast.test 366 {nick} {channel} :End of /NAMES list.")
+                    self.joined.set()
+                elif command == "WHO" and args:
+                    self._send(f":blast.test 315 {nick} {args[0]} :End of /WHO list.")
+                if nick and user and not registered:
+                    registered = True
+                    for reply in (f"001 {nick} :Welcome", f"002 {nick} :Your host is blast.test",
+                                  f"003 {nick} :This server was created today", f"004 {nick} blast.test 1 i nt",
+                                  f"005 {nick} CHANTYPES=# PREFIX=(ov)@+ NETWORK=Blast :are supported",
+                                  f"422 {nick} :MOTD File is missing"):
+                        self._send(f":blast.test {reply}")
+
+    def blast(self, lines: list[str]) -> float:
+        """Writes the lines and returns the seconds until the last byte was taken by the socket."""
+        data = "".join(line + "\r\n" for line in lines).encode()
+        start = time.time()
+        with self.lock:
+            self.conn.sendall(data)
+        return time.time() - start
+
+    def stop(self) -> None:
+        for sock in (self.conn, self.listener):
+            if sock:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+
 class Ergo:
     def __init__(self, work: Path):
         self.binary = find_tool("ergo")
@@ -311,6 +394,31 @@ def clear_test_preferences(remove_file: bool = False) -> None:
     subprocess.run(["defaults", "delete", TEST_BUNDLE_ID], capture_output=True)
     if remove_file:
         (Path.home() / "Library" / "Preferences" / f"{TEST_BUNDLE_ID}.plist").unlink(missing_ok=True)
+
+
+def sequence_failures(text: str, pattern: str, expected: dict[str, int]) -> list[str]:
+    """Every numbered line each sender sent shows once, in the order it was sent. pattern is a
+    regular expression whose two groups are the sender and the line's number; expected maps
+    each sender to how many lines it sent, numbered from 1. IRC keeps the order of one
+    sender's lines, not across senders, so order is checked per sender."""
+    seen: dict[str, list[int]] = {}
+    for sender, number in re.findall(pattern, text):
+        seen.setdefault(sender, []).append(int(number))
+    failures = []
+    for sender, count in expected.items():
+        numbers = seen.get(sender, [])
+        if numbers == list(range(1, count + 1)):
+            continue
+        missing = sorted(set(range(1, count + 1)) - set(numbers))
+        problem = f"{sender}: {len(numbers)} of {count} lines shown"
+        if missing:
+            problem += f", missing {missing[:5]}{' and more' if len(missing) > 5 else ''}"
+        if len(numbers) != len(set(numbers)):
+            problem += ", some more than once"
+        if numbers != sorted(numbers):
+            problem += ", out of order"
+        failures.append(problem)
+    return failures
 
 
 def probe_script(*lines: str, debug_log: bool = True) -> str:
@@ -740,11 +848,16 @@ def scenario_untrusted(ctx) -> list[str]:
     return failures
 
 
+BUSY_SHOWN_JS = "(document.body.innerText.match(/talker[0-9][0-9] line 100 end/g) || []).length == 10"
+
+
 def scenario_busy(ctx) -> list[str]:
-    """A busy channel: hundreds of members, a burst of messages, and a view that stays where the
-    user scrolled while new messages arrive."""
+    """A busy channel: 300 quiet members and ten talking at once, 20 lines a second each. Every
+    line must show, in each sender's order, and the view must stay where the user scrolled
+    while new lines arrive. The pace is a very busy real channel's; flood and stall push
+    Fadim's reading far harder."""
     members = int(os.environ.get("FADIM_BUSY_MEMBERS", "300"))
-    burst = int(os.environ.get("FADIM_BUSY_MESSAGES", "1000"))
+    talkers, lines_each, interval = 10, 100, 0.05
     ergo = ctx.ergo()
     peer = ctx.peer("peer", ergo.port)
     peer.send("JOIN #busy")
@@ -752,6 +865,10 @@ def scenario_busy(ctx) -> list[str]:
     last = f"member{members - 1:03d}"
     ctx.crowd("member", members, ergo.port, "#busy")
     peer.expect(lambda l: f":{last}!" in l and "JOIN #busy" in l, "the last member joining", timeout=120)
+    voices = [ctx.peer(f"talker{i:02d}", ergo.port) for i in range(talkers)]
+    for voice in voices:
+        voice.send("JOIN #busy")
+        voice.expect(lambda l: f" 366 {voice.nick} #busy " in l, "NAMES end")
 
     app = ctx.app(probe_script(
         f"irc-account fadimbusy 127.0.0.1 {ergo.port}",
@@ -761,12 +878,13 @@ def scenario_busy(ctx) -> list[str]:
         "wait-online 20",
         "irc-join #busy",
         f"wait-participant #busy 60 {last}",
+        f"wait-participant #busy 60 talker{talkers - 1:02d}",
         "stats joined",
         "signal joined",
-        f"wait-text #busy {os.environ.get('FADIM_BUSY_WAIT', '180')} burst {burst} end",
+        f"wait-js #busy {os.environ.get('FADIM_BUSY_WAIT', '180')} {BUSY_SHOWN_JS}",
         "signal burst-shown",
         "stats burst",
-        f"expect-count #busy 1 burst {burst // 2} end",
+        "save-text #busy busy.txt",
         "expect-at-bottom #busy",
         "scroll #busy up 40",
         "expect-not-at-bottom #busy",
@@ -782,33 +900,34 @@ def scenario_busy(ctx) -> list[str]:
         debug_log=bool(os.environ.get("FADIM_BUSY_DEBUG_LOG")),
     ), limit=400)
 
+    def talk(voice: Peer) -> None:
+        for n in range(1, lines_each + 1):
+            voice.send(f"PRIVMSG #busy :{voice.nick} line {n} end")
+            time.sleep(interval)
+
     failures: list[str] = []
     try:
         ctx.wait_signal("joined", 120)
+        threads = [threading.Thread(target=talk, args=(voice,)) for voice in voices]
         start = time.time()
-        for n in range(1, burst + 1):
-            peer.send(f"PRIVMSG #busy :burst {n} end")
-            if n % 100 == 0:
-                # ergo copies each line to every member from one goroutine and writes the copies out
-                # only when that goroutine waits for input. Sent unbroken, the burst keeps it busy, and
-                # on a loaded machine Fadim's copy (113 KB with server-time and msgid tags) fills the
-                # server's 96 KB send queue before any of it is written, however fast Fadim reads: a
-                # client that only reads is dropped the same way. The PONG comes once the server has
-                # handled these lines, so it never holds more than 100 of them for anyone.
-                mark = peer.mark()
-                peer.send(f"PING :busy-{n}")
-                peer.expect(lambda l: " PONG " in l and l.split()[-1].lstrip(":") == f"busy-{n}",
-                            f"the PONG after line {n}", start=mark)
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
         sent = time.time() - start
         ctx.wait_signal("burst-shown", 200)
-        print(f"  busy: {members} members; {burst} messages sent over {sent:.1f}s and on screen "
-              f"{time.time() - start:.1f}s after the first was sent")
+        print(f"  busy: {members} members, {talkers} talking; {talkers * lines_each} messages sent over "
+              f"{sent:.1f}s, all on screen {time.time() - start - sent:.1f}s after the last was sent")
         ctx.wait_signal("reading", 60)
         peer.send("PRIVMSG #busy :written while reading")
     except Failure as error:
         failures.append(str(error))
     status, output = app.finish()
     ctx.record_app(status, output)
+    text_file = ctx.out / "app" / "busy.txt"
+    failures += sequence_failures(text_file.read_text(encoding="utf-8") if text_file.exists() else "",
+                                  r"(talker\d\d) line (\d+) end",
+                                  {voice.nick: lines_each for voice in voices})
     for line in output.splitlines():
         if line.startswith("stats "):
             print(f"  busy: {line}")
@@ -836,7 +955,7 @@ def scenario_stall(ctx) -> list[str]:
         "signal blocking",
         "block-main 8",
         f"wait-text #stall 120 stall {count} end",
-        "expect-count #stall 1 stall 1500 end",
+        "save-text #stall stall.txt",
         debug_log=False,
     ), limit=200)
     try:
@@ -853,6 +972,62 @@ def scenario_stall(ctx) -> list[str]:
     server_log = (ergo.dir / "ergo.log").read_text(errors="replace")
     if "SendQ exceeded" in server_log:
         failures.append("the server dropped Fadim for reading too slowly (SendQ exceeded)")
+    text_file = ctx.out / "app" / "stall.txt"
+    failures += sequence_failures(text_file.read_text(encoding="utf-8") if text_file.exists() else "",
+                                  r"(stall) (\d+) end", {"stall": count})
+    return failures
+
+
+def scenario_flood(ctx) -> list[str]:
+    """Fadim reading at full speed: a server that cannot drop a client (Blaster) writes 10,000
+    lines as fast as Fadim takes them, and every line must show, in order. Real servers'
+    limits are tested by busy and stall; this measures Fadim alone."""
+    count = 10000
+    blaster = Blaster(ctx.work)
+    ctx.servers.append(blaster)
+    app = ctx.app(probe_script(
+        f"irc-account fadimflood 127.0.0.1 {blaster.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #flood",
+        "wait-participant #flood 20 blaster",
+        "stats joined",
+        "signal joined",
+        f"wait-text #flood 300 flood {count} end",
+        "signal shown",
+        "stats shown",
+        "save-text #flood flood.txt",
+        "wait 5",
+        "stats settled",
+        "irc-disconnect",
+        "wait-offline 10",
+        debug_log=False,
+    ), limit=420)
+    failures: list[str] = []
+    try:
+        ctx.wait_signal("joined", 60)
+        # Full-length lines (about 450 bytes, near IRC's 512) so the flood outgrows the socket
+        # buffers and Fadim has to read it, not the kernel.
+        filler = "x" * 380
+        lines = [f":blaster!b@127.0.0.1 PRIVMSG #flood :flood {n} end {filler}" for n in range(1, count + 1)]
+        size = sum(len(line) + 2 for line in lines)
+        start = time.time()
+        waited = blaster.blast(lines)
+        ctx.wait_signal("shown", 320)
+        shown = time.time() - start
+        print(f"  flood: {count} lines ({size / 1e6:.2f} MB); the server waited {waited:.2f}s for Fadim to take them; "
+              f"all on screen {shown:.1f}s after the first ({count / shown:.0f} lines/s)")
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    text_file = ctx.out / "app" / "flood.txt"
+    failures += sequence_failures(text_file.read_text(encoding="utf-8") if text_file.exists() else "",
+                                  r"(flood) (\d+) end", {"flood": count})
+    for line in output.splitlines():
+        if line.startswith("stats "):
+            print(f"  flood: {line}")
     return failures
 
 
@@ -992,6 +1167,7 @@ SCENARIOS = {
     "untrusted": (scenario_untrusted, ["ergo"]),
     "busy": (scenario_busy, ["ergo"]),
     "stall": (scenario_stall, ["ergo"]),
+    "flood": (scenario_flood, []),
     "styles": (scenario_styles, ["ergo"]),
 }
 # Run only when named on the command line.
