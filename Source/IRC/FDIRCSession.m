@@ -161,6 +161,10 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 
 	NSMutableDictionary<NSString *, FDIRCChannel *> *_channels;
 	NSMutableDictionary<NSString *, NSMutableArray<FDIRCMember *> *> *_pendingNames;
+	// Folded channel name → when JOIN was sent, until the server answers it.
+	NSMutableDictionary<NSString *, NSDate *> *_joinsSent;
+	// Nicks to watch, asked for before the server said whether it has MONITOR.
+	NSMutableOrderedSet<NSString *> *_monitorWhenReady;
 	NSMutableDictionary<NSString *, FDIRCBatch *> *_batches;
 	NSMutableDictionary<NSString *, NSMutableDictionary *> *_whois;
 	NSMutableArray *_channelList;
@@ -212,6 +216,8 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 		_caseMapping = @"rfc1459";
 		_channels = [NSMutableDictionary dictionary];
 		_pendingNames = [NSMutableDictionary dictionary];
+		_joinsSent = [NSMutableDictionary dictionary];
+		_monitorWhenReady = [NSMutableOrderedSet orderedSet];
 		_batches = [NSMutableDictionary dictionary];
 		_whois = [NSMutableDictionary dictionary];
 		_channelList = [NSMutableArray array];
@@ -620,6 +626,12 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 {
 	FDIRCChannel *state = [self channelNamed:channel];
 	if (state && key.length) state.key = key;
+	// After a reconnect the connect commands and the open chats can both ask for the same channel.
+	// A server that never answers a JOIN does not hold the channel back for long.
+	NSString *folded = [self foldCase:channel];
+	NSDate *sent = _joinsSent[folded];
+	if (sent && -sent.timeIntervalSinceNow < 10) return;
+	_joinsSent[folded] = [NSDate date];
 	[self sendCommand:@"JOIN" params:key.length ? @[channel, key] : @[channel]];
 }
 
@@ -675,12 +687,19 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 
 - (void)monitorNicks:(NSArray<NSString *> *)nicks
 {
-	if (!nicks.count || !_isupport[@"MONITOR"]) return;
+	if (!nicks.count) return;
+	// The server says it has MONITOR (ISUPPORT) only after the welcome; wait for the end of the MOTD.
+	if (!_ready) {
+		[_monitorWhenReady addObjectsFromArray:nicks];
+		return;
+	}
+	if (!_isupport[@"MONITOR"]) return;
 	[self sendCommand:@"MONITOR" params:@[@"+", [nicks componentsJoinedByString:@","]]];
 }
 
 - (void)unmonitorNicks:(NSArray<NSString *> *)nicks
 {
+	[_monitorWhenReady removeObjectsInArray:nicks];
 	if (!nicks.count || !_isupport[@"MONITOR"]) return;
 	[self sendCommand:@"MONITOR" params:@[@"-", [nicks componentsJoinedByString:@","]]];
 }
@@ -910,6 +929,11 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	if (_ready) return;
 	_ready = YES;
 	if (_readyTimer) { dispatch_source_cancel(_readyTimer); _readyTimer = nil; }
+	if (_monitorWhenReady.count) {
+		NSArray *nicks = [_monitorWhenReady.array copy]; // the array is a live view of the set
+		[_monitorWhenReady removeAllObjects];
+		[self monitorNicks:nicks];
+	}
 	[self.delegate sessionIsReady:self];
 	[self requestPrivateHistory];
 	// chathistory already fetches what was missed per conversation; asking ZNC too would replay it twice.
@@ -1355,6 +1379,7 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	FDIRCChannel *channel = [self ensureChannel:name];
 	BOOL isSelf = [self isOwnNick:nick];
 	if (isSelf) {
+		[_joinsSent removeObjectForKey:[self foldCase:name]];
 		channel.name = name;
 		channel.joined = YES;
 		[channel.members removeAllObjects];
@@ -1698,6 +1723,8 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	NSInteger code = message.command.integerValue;
 	NSArray<NSString *> *params = message.params;
 	NSString *second = params.count > 1 ? params[1] : nil;
+	// An error about a channel answers a JOIN that is still waiting.
+	if (code >= 400 && code < 600 && second) [_joinsSent removeObjectForKey:[self foldCase:second]];
 
 	switch (code) {
 		case 1: [self didRegister:message]; return;

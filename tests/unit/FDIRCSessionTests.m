@@ -563,6 +563,48 @@ FD_TEST(joinFailureIsReportedForTheChannel)
 	FDExpect(event.flag);
 }
 
+FD_TEST(savedContactsAreWatchedOnceTheServerSaysItHasMonitor)
+{
+	// The account asks as soon as it is welcomed, before ISUPPORT.
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = MakeSession(recorder, nil);
+	[session connectionDidOpen:session.connection];
+	[session handleLine:@":irc.example.net CAP * LS :"];
+	[session handleLine:@":irc.example.net 001 me :Welcome"];
+	[session monitorNicks:@[@"buddy", @"pal"]];
+	[session unmonitorNicks:@[@"pal"]];
+	[session handleLine:@":irc.example.net 005 me MONITOR=100 :are supported"];
+	FDExpect(![recorder.sent containsObject:@"MONITOR + buddy"]);
+	[session handleLine:@":irc.example.net 376 me :End of MOTD"];
+	FDExpectEqualObjects([recorder.sent filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'MONITOR'"]], (@[@"MONITOR + buddy"]));
+
+	// Without MONITOR nothing is sent.
+	FDRecorder *other = [[FDRecorder alloc] init];
+	FDIRCSession *plain = MakeSession(other, nil);
+	[plain connectionDidOpen:plain.connection];
+	[plain handleLine:@":irc.example.net CAP * LS :"];
+	[plain handleLine:@":irc.example.net 001 me :Welcome"];
+	[plain monitorNicks:@[@"buddy"]];
+	[plain handleLine:@":irc.example.net 376 me :End of MOTD"];
+	FDExpect(![[other.sent componentsJoinedByString:@"\n"] containsString:@"MONITOR"]);
+}
+
+FD_TEST(aChannelAskedForTwiceIsJoinedOnce)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session joinChannel:@"#fadim" key:nil];
+	[session joinChannel:@"#FADIM" key:nil];
+	FDExpectEqualObjects(recorder.sent, (@[@"JOIN #fadim"]));
+	// Refused, it can be asked for again; joined and parted, too.
+	[session handleLine:@":srv 474 me #fadim :Cannot join channel (+b)"];
+	[session joinChannel:@"#fadim" key:nil];
+	[session handleLine:@":me!u@h JOIN #fadim"];
+	[session handleLine:@":me!u@h PART #fadim"];
+	[session joinChannel:@"#fadim" key:nil];
+	FDExpectEqualObjects(recorder.sent, (@[@"JOIN #fadim", @"JOIN #fadim", @"JOIN #fadim"]));
+}
+
 FD_TEST(whoisRepliesAreCollected)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];
