@@ -892,12 +892,13 @@ def scenario_perf(ctx) -> list[str]:
     for line in output.splitlines():
         if line.startswith("stats idle-"):
             fields = dict(part.split("=") for part in line.split()[2:])
-            stats[line.split()[1]] = (float(fields["footprint"].rstrip("MB")), float(fields["cpu"].rstrip("s")))
+            stats[line.split()[1]] = (float(fields["footprint"].rstrip("MB")), float(fields["cpu"].rstrip("s")),
+                                      float(fields.get("web", "0MB").rstrip("MB")))
     if len(stats) == 2:
-        footprint, cpu_end = stats["idle-end"]
+        footprint, cpu_end, web = stats["idle-end"]
         cpu_share = (cpu_end - stats["idle-start"][1]) / idle * 100
         print(f"  perf: connected and idle in one channel for {idle}s: {cpu_share:.2f}% of one core, "
-              f"footprint {footprint:.1f} MB")
+              f"footprint {footprint:.1f} MB, WebContent {web:.1f} MB")
     else:
         failures.append("the idle measurement did not finish")
     return failures

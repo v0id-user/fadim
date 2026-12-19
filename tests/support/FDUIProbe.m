@@ -550,7 +550,7 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			struct rusage_info_v2 info;
 			if (proc_pid_rusage(pid.intValue, RUSAGE_INFO_V2, (rusage_info_t *)&info) == 0) webFootprint += info.ri_phys_footprint;
 		}
-		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs web=%.1fMB in %lu", argument, footprint / 1048576.0, cpu,
+		FDReport([NSString stringWithFormat:@"stats %@ footprint=%.1fMB cpu=%.2fs web=%.1fMB webprocs=%lu", argument, footprint / 1048576.0, cpu,
 		          webFootprint / 1048576.0, (unsigned long)webPIDs.count]);
 	} else if ([command isEqualToString:@"block-main"]) {
 		[NSThread sleepForTimeInterval:argument.doubleValue];
