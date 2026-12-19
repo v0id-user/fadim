@@ -55,6 +55,10 @@
  *   user-edit-topic <chat> <text>     double-click the topic, type the text and press Return, as a user
  *   view-state <chat>                 report the message view's queue length and readiness
  *   expect-js <chat> <expression>     fail unless the JavaScript expression is true in the message view
+ *   keep-view <chat>                  remember the message view's text, marks and scroll position
+ *   kill-web <chat>                   end the message view's WebContent process, as a crash or the system would
+ *   expect-view-kept <chat> <s>       wait until the message view shows the kept text, marks and scroll
+ *                                     position again (within 2 points)
  *   expect-notification <s> <text>    wait for a notification whose title or body contains the text
  *   save-menus <file>                 write the menu bar's menus and items to <out>/<file>
  *   menu-action <selector>            send a menu action, as choosing its menu item does
@@ -251,6 +255,11 @@ static void FDSnapshot(NSString *name)
 
 
 static id gAccount;
+static NSString *gKeptText;
+static NSArray<NSNumber *> *gKeptMarks;
+static double gKeptScrollY;
+static BOOL gKeptAtBottom;
+static NSUInteger gKeptCount;
 static NSCountedSet<NSString *> *gEvents;
 static id (*gOriginalGenerateEvent)(id, SEL, NSString *, id, id, NSSet *);
 
@@ -347,6 +356,26 @@ static NSString *FDChatText(id chat)
 	return [text stringByReplacingOccurrencesOfString:@"\u00a0" withString:@" "];
 }
 
+/// The chat's text as a reader compares it: a line of nothing but spaces counts as empty. A style's fade
+/// that has not finished (Renkoo's, whose timers a hidden test window slows) puts a space on the empty line
+/// between two groups in innerText; nothing shows there.
+static NSString *FDViewText(id chat)
+{
+	static NSRegularExpression *blank;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ blank = [NSRegularExpression regularExpressionWithPattern:@"^[ \t]+$" options:NSRegularExpressionAnchorsMatchLines error:NULL]; });
+	NSString *text = FDChatText(chat);
+	return [blank stringByReplacingMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:@""];
+}
+
+/// Where the chat's marks are now: the page reports them again first, as it does when its layout changes
+/// in a window that draws.
+static NSArray<NSNumber *> *FDMarks(id chat)
+{
+	FDJS(chat, @"window.__fadimReport && __fadimReport(), ''");
+	return [FDWebView(chat) valueForKey:@"markLocations"];
+}
+
 static NSUInteger FDCount(NSString *text, NSString *needle)
 {
 	NSUInteger count = 0;
@@ -438,6 +467,22 @@ static void FDPoll(NSTimeInterval timeout, NSString *description, BOOL (^conditi
 		CFRunLoopTimerInvalidate(timer);
 		CFRelease(timer);
 		if (!done) FDFail([@"timed out waiting for " stringByAppendingString:description]);
+		FDRunNext();
+	});
+	CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+}
+
+/// FDPoll for a check that can say what is still wrong: the block returns nil once it is satisfied, and a
+/// timeout reports the last thing it returned.
+static void FDPollProblem(NSTimeInterval timeout, NSString *description, NSString *(^problem)(void))
+{
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+	__block CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent(), 0.1, 0, 0, ^(CFRunLoopTimerRef t) {
+		NSString *wrong = problem();
+		if (wrong && [deadline timeIntervalSinceNow] > 0) return;
+		CFRunLoopTimerInvalidate(timer);
+		CFRelease(timer);
+		if (wrong) FDFail([NSString stringWithFormat:@"timed out waiting for %@: %@", description, wrong]);
 		FDRunNext();
 	});
 	CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
@@ -625,13 +670,57 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		return NO;
 	} else if ([command isEqualToString:@"marks"] || [command isEqualToString:@"expect-previous-mark"]) {
 		id webView = FDWebView(FDChat(argument));
+		NSArray *locations = FDMarks(FDChat(argument));
 		BOOL previous = [[webView valueForKey:@"previousMarkExists"] boolValue];
 		FDReport([NSString stringWithFormat:@"marks %@ at=%@ previous=%d next=%d focus=%d", argument,
-		          [[webView valueForKey:@"markLocations"] componentsJoinedByString:@","], previous,
+		          [locations componentsJoinedByString:@","], previous,
 		          [[webView valueForKey:@"nextMarkExists"] boolValue], [[webView valueForKey:@"focusMarkExists"] boolValue]]);
 		if ([command isEqualToString:@"expect-previous-mark"] && !previous) FDFail([@"no mark above the view in " stringByAppendingString:argument]);
 	} else if ([command isEqualToString:@"jump-previous-mark"]) {
 		[[[[FDChat(argument) chatContainer] messageViewController] messageDisplayController] jumpToPreviousMark];
+	} else if ([command isEqualToString:@"keep-view"]) {
+		id chat = FDChat(argument);
+		gKeptText = FDViewText(chat);
+		gKeptCount++;
+		[gKeptText writeToFile:[gOut stringByAppendingPathComponent:[NSString stringWithFormat:@"kept-%lu.txt", (unsigned long)gKeptCount]]
+		            atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+		gKeptMarks = FDMarks(chat);
+		gKeptScrollY = [FDJS(chat, @"window.scrollY") doubleValue];
+		gKeptAtBottom = [FDJS(chat, @"String(document.documentElement.scrollHeight - (window.scrollY + window.innerHeight) <= 8)") isEqualToString:@"true"];
+		FDReport([NSString stringWithFormat:@"kept %@: %lu characters, marks at %@, scrolled to %.0f%@", argument,
+		          (unsigned long)gKeptText.length, [gKeptMarks componentsJoinedByString:@","], gKeptScrollY, gKeptAtBottom ? @" (bottom)" : @""]);
+	} else if ([command isEqualToString:@"kill-web"]) {
+		id webView = FDWebView(FDChat(argument));
+		pid_t pid = [webView respondsToSelector:@selector(_webProcessIdentifier)]
+			? ((pid_t (*)(id, SEL))objc_msgSend)(webView, @selector(_webProcessIdentifier)) : 0;
+		if (pid <= 0 || kill(pid, SIGKILL) != 0) FDFail([NSString stringWithFormat:@"could not end the WebContent process of %@", argument]);
+		else FDReport([NSString stringWithFormat:@"ended WebContent process %d of %@", pid, argument]);
+	} else if ([command isEqualToString:@"expect-view-kept"]) {
+		NSArray *w = FDWords(argument, 1);
+		NSString *name = w[0];
+		FDPollProblem([w[1] doubleValue], [NSString stringWithFormat:@"%@ to show what it showed before", name], ^NSString *{
+			id chat = FDChat(name);
+			NSString *text = FDViewText(chat);
+			if (![text isEqualToString:gKeptText]) {
+				NSString *file = [NSString stringWithFormat:@"shown-%lu.txt", (unsigned long)gKeptCount];
+				[text writeToFile:[gOut stringByAppendingPathComponent:file] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+				return [NSString stringWithFormat:@"text differs (%lu characters, kept %lu; see %@ and kept-%lu.txt)",
+				        (unsigned long)text.length, (unsigned long)gKeptText.length, file, (unsigned long)gKeptCount];
+			}
+			NSArray<NSNumber *> *marks = FDMarks(chat);
+			BOOL marksKept = marks.count == gKeptMarks.count;
+			for (NSUInteger i = 0; marksKept && i < marks.count; i++)
+				marksKept = fabs(marks[i].doubleValue - gKeptMarks[i].doubleValue) <= 2;
+			if (!marksKept)
+				return [NSString stringWithFormat:@"marks at %@, kept %@", [marks componentsJoinedByString:@","], [gKeptMarks componentsJoinedByString:@","]];
+			double scrollY = [FDJS(chat, @"window.scrollY") doubleValue];
+			BOOL atBottom = [FDJS(chat, @"String(document.documentElement.scrollHeight - (window.scrollY + window.innerHeight) <= 8)") isEqualToString:@"true"];
+			if (gKeptAtBottom ? !atBottom : fabs(scrollY - gKeptScrollY) > 2)
+				return [NSString stringWithFormat:@"scrolled to %.0f%@, kept %.0f%@", scrollY, atBottom ? @" (bottom)" : @"",
+				        gKeptScrollY, gKeptAtBottom ? @" (bottom)" : @""];
+			return nil;
+		});
+		return NO;
 	} else if ([command isEqualToString:@"expect-js"]) {
 		NSArray *w = FDWords(argument, 1);
 		NSString *value = FDJS(FDChat(w[0]), [NSString stringWithFormat:@"String(!!(%@))", w[1]]);

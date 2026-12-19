@@ -396,21 +396,25 @@ def clear_test_preferences(remove_file: bool = False) -> None:
         (Path.home() / "Library" / "Preferences" / f"{TEST_BUNDLE_ID}.plist").unlink(missing_ok=True)
 
 
-def sequence_failures(text: str, pattern: str, expected: dict[str, int]) -> list[str]:
+def sequence_failures(text: str, pattern: str, expected: dict[str, int], may_start_later: bool = False) -> list[str]:
     """Every numbered line each sender sent shows once, in the order it was sent. pattern is a
     regular expression whose two groups are the sender and the line's number; expected maps
     each sender to how many lines it sent, numbered from 1. IRC keeps the order of one
-    sender's lines, not across senders, so order is checked per sender."""
+    sender's lines, not across senders, so order is checked per sender. With may_start_later,
+    for a view that drops its oldest lines, each sender's lines may start after the first,
+    but must run unbroken from there to the last."""
     seen: dict[str, list[int]] = {}
     for sender, number in re.findall(pattern, text):
         seen.setdefault(sender, []).append(int(number))
     failures = []
     for sender, count in expected.items():
         numbers = seen.get(sender, [])
-        if numbers == list(range(1, count + 1)):
+        first = numbers[0] if may_start_later and numbers else 1
+        wanted = list(range(first, count + 1))
+        if numbers == wanted:
             continue
-        missing = sorted(set(range(1, count + 1)) - set(numbers))
-        problem = f"{sender}: {len(numbers)} of {count} lines shown"
+        missing = sorted(set(wanted) - set(numbers))
+        problem = f"{sender}: {len(numbers)} of {len(wanted)} lines shown"
         if missing:
             problem += f", missing {missing[:5]}{' and more' if len(missing) > 5 else ''}"
         if len(numbers) != len(set(numbers)):
@@ -980,54 +984,69 @@ def scenario_stall(ctx) -> list[str]:
 
 def scenario_flood(ctx) -> list[str]:
     """Fadim reading at full speed: a server that cannot drop a client (Blaster) writes 10,000
-    lines as fast as Fadim takes them, and every line must show, in order. Real servers'
-    limits are tested by busy and stall; this measures Fadim alone."""
+    lines as fast as Fadim takes them. Real servers' limits are tested by busy and stall; this
+    measures Fadim alone.
+
+    The same lines come twice, to two fresh profiles. First the view keeps every message, so every
+    line must show, in order. Then the view has its default scrollback limit (5,000 messages): the
+    oldest leave the view, the newest must show unbroken to the last, and the view's memory is
+    measured against the first run's."""
     count = 10000
-    blaster = Blaster(ctx.work)
-    ctx.servers.append(blaster)
-    app = ctx.app(probe_script(
-        f"irc-account fadimflood 127.0.0.1 {blaster.port}",
-        "irc-pref IRC:Use SSL=@bool:0",
-        "irc-connect",
-        "wait-online 20",
-        "irc-join #flood",
-        "wait-participant #flood 20 blaster",
-        "stats joined",
-        "signal joined",
-        f"wait-text #flood 300 flood {count} end",
-        "signal shown",
-        "stats shown",
-        "save-text #flood flood.txt",
-        "wait 5",
-        "stats settled",
-        "irc-disconnect",
-        "wait-offline 10",
-        debug_log=False,
-    ), limit=420)
+    # Full-length lines (about 450 bytes, near IRC's 512) so the flood outgrows the socket
+    # buffers and Fadim has to read it, not the kernel.
+    filler = "x" * 380
+    lines = [f":blaster!b@127.0.0.1 PRIVMSG #flood :flood {n} end {filler}" for n in range(1, count + 1)]
+    size = sum(len(line) + 2 for line in lines)
     failures: list[str] = []
-    try:
-        ctx.wait_signal("joined", 60)
-        # Full-length lines (about 450 bytes, near IRC's 512) so the flood outgrows the socket
-        # buffers and Fadim has to read it, not the kernel.
-        filler = "x" * 380
-        lines = [f":blaster!b@127.0.0.1 PRIVMSG #flood :flood {n} end {filler}" for n in range(1, count + 1)]
-        size = sum(len(line) + 2 for line in lines)
-        start = time.time()
-        waited = blaster.blast(lines)
-        ctx.wait_signal("shown", 320)
-        shown = time.time() - start
-        print(f"  flood: {count} lines ({size / 1e6:.2f} MB); the server waited {waited:.2f}s for Fadim to take them; "
-              f"all on screen {shown:.1f}s after the first ({count / shown:.0f} lines/s)")
-    except Failure as error:
-        failures.append(str(error))
-    status, output = app.finish()
-    ctx.record_app(status, output)
-    text_file = ctx.out / "app" / "flood.txt"
-    failures += sequence_failures(text_file.read_text(encoding="utf-8") if text_file.exists() else "",
-                                  r"(flood) (\d+) end", {"flood": count})
-    for line in output.splitlines():
-        if line.startswith("stats "):
-            print(f"  flood: {line}")
+    for run, limit in (("all", 0), ("limited", None)):
+        blaster = Blaster(ctx.work / run)
+        ctx.servers.append(blaster)
+        app = ctx.app(probe_script(
+            f"irc-account fadimflood 127.0.0.1 {blaster.port}",
+            "irc-pref IRC:Use SSL=@bool:0",
+            *([f"app-pref WebKit Message Display | Scrollback Limit=@int:{limit}"] if limit is not None else []),
+            "irc-connect",
+            "wait-online 20",
+            "irc-join #flood",
+            "wait-participant #flood 20 blaster",
+            "stats joined",
+            f"signal joined-{run}",
+            f"wait-text #flood 300 flood {count} end",
+            f"signal shown-{run}",
+            "stats shown",
+            f"save-text #flood flood-{run}.txt",
+            "wait 5",
+            "stats settled",
+            "irc-disconnect",
+            "wait-offline 10",
+            debug_log=False,
+        ), limit=420)
+        try:
+            ctx.wait_signal(f"joined-{run}", 60)
+            start = time.time()
+            waited = blaster.blast(lines)
+            ctx.wait_signal(f"shown-{run}", 320)
+            shown = time.time() - start
+            print(f"  flood ({run}): {count} lines ({size / 1e6:.2f} MB); the server waited {waited:.2f}s for Fadim to take them; "
+                  f"all on screen {shown:.1f}s after the first ({count / shown:.0f} lines/s)")
+        except Failure as error:
+            failures.append(f"{run}: {error}")
+        status, output = app.finish()
+        ctx.record_app(status, output)
+        text_file = ctx.out / "app" / f"flood-{run}.txt"
+        text = text_file.read_text(encoding="utf-8") if text_file.exists() else ""
+        if limit == 0:
+            failures += [f"{run}: {f}" for f in sequence_failures(text, r"(flood) (\d+) end", {"flood": count})]
+        else:
+            failures += [f"{run}: {f}" for f in sequence_failures(text, r"(flood) (\d+) end", {"flood": count}, may_start_later=True)]
+            shown_lines = len(re.findall(r"flood \d+ end", text))
+            # The view trims in batches once it holds a tenth more than its limit of 5,000.
+            if not 5000 <= shown_lines <= 5500:
+                failures.append(f"{run}: the view holds {shown_lines} lines, not 5,000 to 5,500")
+            print(f"  flood ({run}): the view holds the last {shown_lines} lines")
+        for line in output.splitlines():
+            if line.startswith("stats "):
+                print(f"  flood ({run}): {line}")
     return failures
 
 
@@ -1159,6 +1178,107 @@ def scenario_styles(ctx) -> list[str]:
     return failures
 
 
+RECOVERY_LINES = 360
+
+
+def scenario_recovery(ctx) -> list[str]:
+    """The message view's WebContent process ends, as a crash or the system's memory pressure
+    ends it, in a channel drawn by each bundled style. With logging off and a 300-message
+    scrollback, the view must come back with the same text, groups, marks and scroll position,
+    its topic and its stylesheet, also when the process ends again while the view is being
+    drawn; lines that arrive meanwhile show once, in order, without moving a reader who had
+    scrolled up."""
+    ergo = ctx.ergo()
+    peer = ctx.peer("peer", ergo.port)
+    other = ctx.peer("other", ergo.port)
+    channels = [f"#rec{i}" for i in range(len(STYLES))]
+    for channel, style in zip(channels, STYLES):
+        for client in (peer, other):
+            client.send(f"JOIN {channel}")
+            client.expect(lambda l, c=channel, n=client.nick: f" 366 {n} {c} " in l, f"{client.nick} in {channel}")
+        peer.send(f"TOPIC {channel} :Topic of {style}")
+        peer.expect(lambda l, c=channel: f" TOPIC {c} " in l, f"{channel} topic set")
+
+    steps = [
+        f"irc-account fadimrec 127.0.0.1 {ergo.port}",
+        "irc-pref IRC:Use SSL=@bool:0",
+        "app-pref Logging Enable Logging=@bool:0",
+        "app-pref WebKit Message Display | Scrollback Limit=@int:300",
+        "app-pref WebKit Message Display | Show Header=@bool:1",
+        "irc-connect",
+        "wait-online 20",
+        "irc-join #home",
+    ]
+    for i, (channel, style) in enumerate(zip(channels, STYLES)):
+        steps += [
+            f"app-pref WebKit Message Display | Message Style=im.adium.{style}.style",
+            f"irc-join {channel}",
+            f"wait-participant {channel} 20 other",
+            # Lines arrive while another chat is active, so the view gets a mark where focus was lost.
+            "select #home",
+            f"signal joined-{i}",
+            f"wait-text {channel} 60 rec {RECOVERY_LINES} end",
+            # The reader comes back to the channel and scrolls up; a view scrolls only while on screen.
+            f"select {channel}",
+            f"scroll {channel} up 300",
+            "wait 1",
+            f"expect-not-at-bottom {channel}",
+            f"keep-view {channel}",
+            f"kill-web {channel}",
+            f"expect-view-kept {channel} 30",
+            f"expect-js {channel} {STYLE_LOADED_JS}",
+            f"expect-js {channel} document.getElementById('topicEdit').textContent == 'Topic of {style}'",
+            # Once more, ended again as soon as the new page exists, while it is still being drawn.
+            f"kill-web {channel}",
+            f"wait-js {channel} 20 !!document.getElementById('Chat')",
+            f"kill-web {channel}",
+            f"expect-view-kept {channel} 30",
+            # And while the channel is in a tab behind another.
+            "select #home",
+            "wait 1",
+            f"keep-view {channel}",
+            f"kill-web {channel}",
+            f"expect-view-kept {channel} 30",
+            # Lines arriving while the view comes back.
+            f"signal stream-{i}",
+            f"wait-text {channel} 30 during 5 end",
+            f"kill-web {channel}",
+            f"wait-text {channel} 30 during 40 end",
+            "wait 1",
+            f"expect-not-at-bottom {channel}",
+            f"expect-js {channel} {STYLE_LOADED_JS}",
+            f"save-text {channel} recovery-{i}.txt",
+        ]
+    steps += ["irc-disconnect", "wait-offline 10"]
+    app = ctx.app(probe_script(*steps), limit=600)
+
+    failures: list[str] = []
+    try:
+        for i, channel in enumerate(channels):
+            ctx.wait_signal(f"joined-{i}", 120)
+            for n in range(1, RECOVERY_LINES + 1):
+                peer.send(f"PRIVMSG {channel} :{'fadimrec: ' if n == 200 else ''}rec {n} end")
+                if n % 50 == 0:
+                    other.send(f"PRIVMSG {channel} :aside {n // 50} end")
+            ctx.wait_signal(f"stream-{i}", 120)
+            for n in range(1, 41):
+                peer.send(f"PRIVMSG {channel} :during {n} end")
+                time.sleep(0.025)
+    except Failure as error:
+        failures.append(str(error))
+    status, output = app.finish()
+    ctx.record_app(status, output)
+    for i, channel in enumerate(channels):
+        text_file = ctx.out / "app" / f"recovery-{i}.txt"
+        text = text_file.read_text(encoding="utf-8") if text_file.exists() else ""
+        problems = (sequence_failures(text, r"(rec|aside) (\d+) end", {"rec": RECOVERY_LINES, "aside": RECOVERY_LINES // 50}, may_start_later=True)
+                    + sequence_failures(text, r"(during) (\d+) end", {"during": 40}))
+        if re.search(r"\brec 1 end", text):
+            problems.append("the oldest lines never left the view")
+        failures += [f"{channel} ({STYLES[i]}): {problem}" for problem in problems]
+    return failures
+
+
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
     "tls-trust": (scenario_tls_trust, ["ergo"]),
@@ -1169,6 +1289,7 @@ SCENARIOS = {
     "stall": (scenario_stall, ["ergo"]),
     "flood": (scenario_flood, []),
     "styles": (scenario_styles, ["ergo"]),
+    "recovery": (scenario_recovery, ["ergo"]),
 }
 # Run only when named on the command line.
 EXTRA_SCENARIOS = {
