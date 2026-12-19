@@ -893,6 +893,8 @@ def scenario_channel(ctx) -> list[str]:
         "jump-previous-mark #fadim",
         "wait 1",
         "expect-not-at-bottom #fadim",
+        # AppleScript's make, told to an account: the account itself makes the contact.
+        'applescript tell application id "$app" to tell account 1 to return name of (make new contact with properties {name:"scripted"})',
         "events",
         "irc-disconnect",
         "wait-offline 10",
@@ -928,6 +930,8 @@ def scenario_channel(ctx) -> list[str]:
         failures.append(str(error))
     status, output = app.finish()
     ctx.record_app(status, output)
+    if "applescript = scripted" not in output:
+        failures.append("AppleScript's make new contact, told to an account, did not make the contact")
 
     # The menus carry Fadim's name and nothing that links to Adium's services. The one item that
     # names Adium is the import from it, in the File menu.

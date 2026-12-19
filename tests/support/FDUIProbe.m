@@ -1111,6 +1111,14 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		// As the close button of its tab does.
 		if (chat) ((void (*)(id, SEL, id))objc_msgSend)([adium interfaceController], NSSelectorFromString(@"closeChat:"), chat);
 		else FDFail([@"no chat " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"applescript"]) {
+		// AppleScript run inside Fadim and addressed to Fadim itself ("$app" is its bundle identifier), as a
+		// script that tells Fadim would be, with no other app involved and nothing for macOS to ask about.
+		NSString *source = [argument stringByReplacingOccurrencesOfString:@"$app" withString:[NSBundle mainBundle].bundleIdentifier];
+		NSDictionary *error = nil;
+		NSAppleEventDescriptor *result = [[[NSAppleScript alloc] initWithSource:source] executeAndReturnError:&error];
+		if (!result) FDFail([NSString stringWithFormat:@"AppleScript failed: %@", error[NSAppleScriptErrorMessage] ?: error]);
+		else FDReport([NSString stringWithFormat:@"applescript = %@", result.stringValue ?: @""]);
 	} else if ([command isEqualToString:@"raise"] || [command isEqualToString:@"lower"]) {
 		// For a measurement that needs the window drawn: an app may not bring itself in front of the
 		// one in use, and an occluded window is not drawn and gets no animation frames. raise floats
