@@ -34,7 +34,6 @@
 #import "AIToolbarController.h"
 #import "ESApplescriptabilityController.h"
 #import "ESContactAlertsController.h"
-#import "ESFileTransferController.h"
 #import "LNAboutBoxController.h"
 #import "AIXtrasManager.h"
 #import "ESTextAndButtonsWindowController.h"
@@ -68,7 +67,6 @@ static NSString	*prefsCategory;
 - (void)handleURLEvent:(NSAppleEventDescriptor *)event withReplyEvent:(NSAppleEventDescriptor *)replyEvent;
 - (void)systemTimeZoneDidChange:(NSNotification *)inNotification;
 - (void)confirmQuitQuestion:(NSNumber *)number userInfo:(id)info suppression:(NSNumber *)suppressed;
-- (void)fileTransferQuitQuestion:(NSNumber *)number userInfo:(id)info suppression:(NSNumber *)suppressed;
 - (void)openChatQuitQuestion:(NSNumber *)number userInfo:(id)info suppression:(NSNumber *)suppressed;
 - (void)unreadQuitQuestion:(NSNumber *)number userInfo:(id)info suppression:(NSNumber *)suppressed;
 @end
@@ -85,7 +83,7 @@ static NSString	*prefsCategory;
 }
 
 #pragma mark Core Controllers
-@synthesize accountController, chatController, contactController, contentController, dockController, emoticonController, interfaceController, loginController, menuController, preferenceController, soundController, statusController, toolbarController, contactAlertsController, fileTransferController, applescriptabilityController, debugController;
+@synthesize accountController, chatController, contactController, contentController, dockController, emoticonController, interfaceController, loginController, menuController, preferenceController, soundController, statusController, toolbarController, contactAlertsController, applescriptabilityController, debugController;
 
 #pragma mark Loaders
 
@@ -177,7 +175,6 @@ static NSString	*prefsCategory;
 	chatController = [[AIChatController alloc] init];
 	contentController = [[AIContentController alloc] init];
 	dockController = [[AIDockController alloc] init];
-	fileTransferController = [[ESFileTransferController alloc] init];
 	applescriptabilityController = [[ESApplescriptabilityController alloc] init];
 	statusController = [[AIStatusController alloc] init];
 	
@@ -208,7 +205,6 @@ static NSString	*prefsCategory;
 	[chatController controllerDidLoad];
 	[contentController controllerDidLoad];
 	[dockController controllerDidLoad];
-	[fileTransferController controllerDidLoad];
 	[pool release];
 
 	pool = [[NSAutoreleasePool alloc] init];
@@ -264,8 +260,6 @@ static NSString	*prefsCategory;
 																							group:@"Confirmations"] intValue];
 	BOOL confirmUnreadMessages	= ![[preferenceController preferenceForKey:@"Suppress Quit Confirmation for Unread Messages"
 																	group:@"Confirmations"] boolValue];
-	BOOL confirmFileTransfers	= ![[preferenceController preferenceForKey:@"Suppress Quit Confirmation for File Transfers"
-																	group:@"Confirmations"] boolValue];
 	BOOL confirmOpenChats		= ![[preferenceController preferenceForKey:@"Suppress Quit Confirmation for Open Chats"
 																	group:@"Confirmations"] boolValue];
 	
@@ -285,10 +279,6 @@ static NSString	*prefsCategory;
 			if ([chatController unviewedContentCount] > 0 && confirmUnreadMessages) {
 				questionToAsk = (([chatController unviewedContentCount] > 1) ? [NSString stringWithFormat:AILocalizedString(@"You have %llu unread messages.",@"Quit Confirmation"), (unsigned long long)[chatController unviewedContentCount]] : AILocalizedString(@"You have an unread message.",@"Quit Confirmation"));
 				questionSelector = @selector(unreadQuitQuestion:userInfo:suppression:);
-				allowQuit = NSTerminateLater;
-			} else if ([fileTransferController activeTransferCount] > 0 && confirmFileTransfers) {
-				questionToAsk = (([fileTransferController activeTransferCount] > 1) ? [NSString stringWithFormat:AILocalizedString(@"You have %llu file transfers in progress.",@"Quit Confirmation"), (unsigned long long)[fileTransferController activeTransferCount]] : AILocalizedString(@"You have a file transfer in progress.",@"Quit Confirmation"));
-				questionSelector = @selector(fileTransferQuitQuestion:userInfo:suppression:);
 				allowQuit = NSTerminateLater;
 			} else if ([[chatController openChats] count] > 0 && confirmOpenChats) {
 				questionToAsk = (([[chatController openChats] count] > 1) ? [NSString stringWithFormat:AILocalizedString(@"You have %llu open chats.",@"Quit Confirmation"), (unsigned long long)[[chatController openChats] count]] : AILocalizedString(@"You have an open chat.",@"Quit Confirmation"));
@@ -336,7 +326,6 @@ static NSString	*prefsCategory;
 	[statusController controllerWillClose];				//** Before accountController so account states are saved before being set to offline
 	[chatController controllerWillClose];				//** Before interfaceController so chats can be correctly closed
 	[contactAlertsController controllerWillClose];
-	[fileTransferController controllerWillClose];
 	[dockController controllerWillClose];
 	[interfaceController controllerWillClose];
 	[contentController controllerWillClose];
@@ -400,7 +389,6 @@ static NSString	*prefsCategory;
 	{
 		case AITextAndButtonsDefaultReturn:
 			//Quit
-			//Should we ask about File Transfers here?????
 			[NSApp replyToApplicationShouldTerminate:NSTerminateNow];
 			break;
 		default:
@@ -416,30 +404,6 @@ static NSString	*prefsCategory;
 		//Don't Ask Again
 		[[self preferenceController] setPreference:[NSNumber numberWithBool:YES]
 											forKey:@"Suppress Quit Confirmation for Open Chats"
-											 group:@"Confirmations"];
-	}
-	
-	AITextAndButtonsReturnCode result = [number intValue];
-	switch(result)
-	{
-		case AITextAndButtonsDefaultReturn:
-			//Quit
-			//Should we ask about File Transfers here?????
-			[NSApp replyToApplicationShouldTerminate:NSTerminateNow];
-			break;
-		default:
-			//Cancel
-			[NSApp replyToApplicationShouldTerminate:NSTerminateCancel];
-			break;
-	}
-}
-
-- (void)fileTransferQuitQuestion:(NSNumber *)number userInfo:(id)info suppression:(NSNumber *)suppressed
-{
-	if ([suppressed boolValue]){
-		//Don't Ask Again
-		[[self preferenceController] setPreference:[NSNumber numberWithBool:YES]
-											forKey:@"Suppress Quit Confirmation for File Transfers"
 											 group:@"Confirmations"];
 	}
 	
@@ -484,7 +448,7 @@ static NSString	*prefsCategory;
 //Last call to perform actions before the app shuffles off its mortal coil and joins the bleeding choir invisible
 - (IBAction)confirmQuit:(id)sender
 {
-	/* We may have received a message or begun a file transfer while the menu was open, if this is reached via a menu item.
+	/* We may have received a message while the menu was open, if this is reached via a menu item.
 	 * Wait one last run loop before beginning to quit so that activity can be registered, since menus run in
 	 * a different run loop mode, NSEventTrackingRunLoopMode.
 	 */

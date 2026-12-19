@@ -25,7 +25,6 @@
 #import <Adium/AIContentMessage.h>
 #import <Adium/AIInterfaceControllerProtocol.h>
 #import <Adium/AISortController.h>
-#import <Adium/ESFileTransfer.h>
 #import <Adium/AIListContact.h>
 #import <Adium/AIListGroup.h>
 #import <Adium/AIListObject.h>
@@ -803,7 +802,7 @@
 		
 	} else if ((availableType = [[info draggingPasteboard] availableTypeFromArray:[NSArray arrayWithObjects:
 																				   NSFilenamesPboardType, AIiTunesTrackPboardType, nil]])) {
-		//Drag and Drop file transfer for the contact list.
+		//Files dropped on a contact go into the message entry of a chat with it.
 		if ([item isKindOfClass:[AIListContact class]]) {
 			NSArray			*files = nil;
 			NSString		*file;

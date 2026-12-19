@@ -157,7 +157,7 @@
 
 /*!	@brief	The chat with which this content is associated.
  *
- *	@par	All content is associated with a chat, even if only incidentally. While the content may not be chat-oriented, all content may eventually end up displayed in a chat somewhere, either inline in the message view (status changes and file transfers) or in the tab or title bar (typing notification).
+ *	@par	All content is associated with a chat, even if only incidentally. While the content may not be chat-oriented, all content may eventually end up displayed in a chat somewhere, either inline in the message view (status changes) or in the tab or title bar (typing notification).
  *
  *	@return	The chat with which this content is associated.
  */

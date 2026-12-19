@@ -357,14 +357,11 @@
 			<result type="specifier" description="the moved object(s)"/>
 		</command>
 		
-		<command name="send" code="Adumsend" description="Send text or a file to some contact.">
+		<command name="send" code="Adumsend" description="Send text to some contact.">
 			<cocoa class="NSScriptCommand"/>
 			<direct-parameter type="chat" description="The chat that mimics the entry... yada yada"/>
 			<parameter name="message" code="Smsg" description="The message to send" type="text" optional="yes">
 				<cocoa key="message"/>
-			</parameter>
-			<parameter name="with file" code="Sfil" description="A file to attach" type="file" optional="yes">
-				<cocoa key="withFile"/>
 			</parameter>
 		</command>
 		

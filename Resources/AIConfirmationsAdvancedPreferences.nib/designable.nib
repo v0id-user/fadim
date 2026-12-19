@@ -45,7 +45,7 @@
 					<object class="NSTextField" id="670582849">
 						<reference key="NSNextResponder" ref="910335974"/>
 						<int key="NSvFlags">268</int>
-						<string key="NSFrame">{{-1, 254}, {326, 14}}</string>
+						<string key="NSFrame">{{-1, 234}, {326, 14}}</string>
 						<reference key="NSSuperview" ref="910335974"/>
 						<bool key="NSEnabled">YES</bool>
 						<object class="NSTextFieldCell" key="NSCell" id="163455108">
@@ -81,7 +81,7 @@
 					<object class="NSBox" id="1051256600">
 						<reference key="NSNextResponder" ref="910335974"/>
 						<int key="NSvFlags">266</int>
-						<string key="NSFrame">{{2, 252}, {363, 5}}</string>
+						<string key="NSFrame">{{2, 232}, {363, 5}}</string>
 						<reference key="NSSuperview" ref="910335974"/>
 						<string key="NSOffsets">{0, 0}</string>
 						<object class="NSTextFieldCell" key="NSTitleCell">
@@ -115,7 +115,7 @@
 					<object class="NSMatrix" id="981762851">
 						<reference key="NSNextResponder" ref="910335974"/>
 						<int key="NSvFlags">268</int>
-						<string key="NSFrame">{{19, 190}, {204, 38}}</string>
+						<string key="NSFrame">{{19, 170}, {204, 38}}</string>
 						<reference key="NSSuperview" ref="910335974"/>
 						<bool key="NSEnabled">YES</bool>
 						<int key="NSNumRows">2</int>
@@ -222,33 +222,6 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 						<reference key="NSCellBackgroundColor" ref="834882016"/>
 						<reference key="NSFont" ref="135242384"/>
 					</object>
-					<object class="NSButton" id="876250381">
-						<reference key="NSNextResponder" ref="910335974"/>
-						<int key="NSvFlags">268</int>
-						<string key="NSFrame">{{37, 168}, {176, 16}}</string>
-						<reference key="NSSuperview" ref="910335974"/>
-						<bool key="NSEnabled">YES</bool>
-						<object class="NSButtonCell" key="NSCell" id="321660379">
-							<int key="NSCellFlags">67239424</int>
-							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">File transfers are in progress</string>
-							<reference key="NSSupport" ref="26"/>
-							<reference key="NSControlView" ref="876250381"/>
-							<int key="NSButtonFlags">1211912703</int>
-							<int key="NSButtonFlags2">2</int>
-							<object class="NSCustomResource" key="NSNormalImage" id="476442318">
-								<string key="NSClassName">NSImage</string>
-								<string key="NSResourceName">NSSwitch</string>
-							</object>
-							<object class="NSButtonImageSource" key="NSAlternateImage" id="3814584">
-								<string key="NSImageName">NSSwitch</string>
-							</object>
-							<string key="NSAlternateContents"/>
-							<string key="NSKeyEquivalent"/>
-							<int key="NSPeriodicDelay">200</int>
-							<int key="NSPeriodicInterval">25</int>
-						</object>
-					</object>
 					<object class="NSButton" id="811204728">
 						<reference key="NSNextResponder" ref="910335974"/>
 						<int key="NSvFlags">268</int>
@@ -263,7 +236,9 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 							<reference key="NSControlView" ref="811204728"/>
 							<int key="NSButtonFlags">1211912703</int>
 							<int key="NSButtonFlags2">2</int>
-							<reference key="NSAlternateImage" ref="3814584"/>
+							<object class="NSButtonImageSource" key="NSAlternateImage" id="3814584">
+								<string key="NSImageName">NSSwitch</string>
+							</object>
 							<string key="NSAlternateContents"/>
 							<string key="NSKeyEquivalent"/>
 							<int key="NSPeriodicDelay">200</int>
@@ -294,7 +269,7 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 					<object class="NSButton" id="1066420915">
 						<reference key="NSNextResponder" ref="910335974"/>
 						<int key="NSvFlags">268</int>
-						<string key="NSFrame">{{-2, 232}, {187, 16}}</string>
+						<string key="NSFrame">{{-2, 212}, {187, 16}}</string>
 						<reference key="NSSuperview" ref="910335974"/>
 						<bool key="NSEnabled">YES</bool>
 						<object class="NSButtonCell" key="NSCell" id="435765670">
@@ -305,7 +280,10 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 							<reference key="NSControlView" ref="1066420915"/>
 							<int key="NSButtonFlags">1211912703</int>
 							<int key="NSButtonFlags2">2</int>
-							<reference key="NSNormalImage" ref="476442318"/>
+							<object class="NSCustomResource" key="NSNormalImage" id="476442318">
+								<string key="NSClassName">NSImage</string>
+								<string key="NSResourceName">NSSwitch</string>
+							</object>
 							<reference key="NSAlternateImage" ref="3814584"/>
 							<string key="NSAlternateContents"/>
 							<string key="NSKeyEquivalent"/>
@@ -474,7 +452,7 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 						<reference key="NSFont" ref="135242384"/>
 					</object>
 				</array>
-				<string key="NSFrameSize">{364, 271}</string>
+				<string key="NSFrameSize">{364, 251}</string>
 				<reference key="NSSuperview"/>
 				<string key="NSClassName">NSView</string>
 			</object>
@@ -506,14 +484,6 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 						<reference key="destination" ref="981762851"/>
 					</object>
 					<int key="connectionID">444</int>
-				</object>
-				<object class="IBConnectionRecord">
-					<object class="IBOutletConnection" key="connection">
-						<string key="label">checkBox_quitConfirmFT</string>
-						<reference key="source" ref="222048902"/>
-						<reference key="destination" ref="876250381"/>
-					</object>
-					<int key="connectionID">445</int>
 				</object>
 				<object class="IBConnectionRecord">
 					<object class="IBOutletConnection" key="connection">
@@ -578,14 +548,6 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 						<reference key="destination" ref="981762851"/>
 					</object>
 					<int key="connectionID">453</int>
-				</object>
-				<object class="IBConnectionRecord">
-					<object class="IBActionConnection" key="connection">
-						<string key="label">changePreference:</string>
-						<reference key="source" ref="222048902"/>
-						<reference key="destination" ref="876250381"/>
-					</object>
-					<int key="connectionID">454</int>
 				</object>
 				<object class="IBConnectionRecord">
 					<object class="IBActionConnection" key="connection">
@@ -661,7 +623,6 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 							<reference ref="670582849"/>
 							<reference ref="1051256600"/>
 							<reference ref="981762851"/>
-							<reference ref="876250381"/>
 							<reference ref="811204728"/>
 							<reference ref="1073455351"/>
 							<reference ref="1066420915"/>
@@ -706,14 +667,6 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 						<int key="objectID">429</int>
 						<reference key="object" ref="941524037"/>
 						<reference key="parent" ref="981762851"/>
-					</object>
-					<object class="IBObjectRecord">
-						<int key="objectID">420</int>
-						<reference key="object" ref="876250381"/>
-						<array class="NSMutableArray" key="children">
-							<reference ref="321660379"/>
-						</array>
-						<reference key="parent" ref="910335974"/>
 					</object>
 					<object class="IBObjectRecord">
 						<int key="objectID">421</int>
@@ -787,11 +740,6 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 						<reference key="parent" ref="670582849"/>
 					</object>
 					<object class="IBObjectRecord">
-						<int key="objectID">463</int>
-						<reference key="object" ref="321660379"/>
-						<reference key="parent" ref="876250381"/>
-					</object>
-					<object class="IBObjectRecord">
 						<int key="objectID">464</int>
 						<reference key="object" ref="982035001"/>
 						<reference key="parent" ref="811204728"/>
@@ -847,8 +795,6 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 				<string key="417.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="418.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="419.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
-				<string key="420.CustomClassName">AILocalizationButton</string>
-				<string key="420.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="421.CustomClassName">AILocalizationButton</string>
 				<string key="421.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="422.CustomClassName">AILocalizationButton</string>
@@ -868,7 +814,6 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 				<string key="441.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="442.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="462.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
-				<string key="463.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="464.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="465.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>
 				<string key="466.IBPluginDependency">com.apple.InterfaceBuilder.CocoaPlugin</string>

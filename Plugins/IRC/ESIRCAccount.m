@@ -172,11 +172,6 @@ static const NSTimeInterval FDLastSeenSaveDelay = 30.0;
 	return NO;
 }
 
-- (BOOL)accountDisplaysFileTransferMessages
-{
-	return NO;
-}
-
 /*!
  * @brief Server contacts can receive messages while offline: sending one is a reason to connect.
  */

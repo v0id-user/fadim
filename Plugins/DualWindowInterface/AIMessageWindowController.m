@@ -1311,7 +1311,7 @@
 {
     return [NSArray arrayWithObjects:@"UserIcon",@"Encryption",  NSToolbarSeparatorItemIdentifier, 
 		@"SourceDestination", @"InsertEmoticon", @"BlockParticipants", @"LinkEditor", @"SafariLink", @"AddBookmark", NSToolbarShowColorsItemIdentifier,
-		NSToolbarShowFontsItemIdentifier, NSToolbarFlexibleSpaceItemIdentifier, @"SendFile",
+		NSToolbarShowFontsItemIdentifier, NSToolbarFlexibleSpaceItemIdentifier,
 		@"ShowInfo", @"LogViewer", nil];
 }
 

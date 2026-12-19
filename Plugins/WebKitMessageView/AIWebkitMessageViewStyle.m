@@ -31,7 +31,6 @@
 #import <Adium/AIListObject.h>
 #import <Adium/AIListContact.h>
 #import <Adium/AIService.h>
-#import <Adium/ESFileTransfer.h>
 #import <Adium/AIServiceIcons.h>
 #import <Adium/AIContentControllerProtocol.h>
 #import <Adium/AIStatusIcons.h>
@@ -118,7 +117,6 @@
 - (void)releaseResources;
 - (NSMutableString *)_escapeStringForPassingToScript:(NSMutableString *)inString;
 - (NSString *)noVariantName;
-- (NSString *)iconPathForFileTransfer:(ESFileTransfer *)inObject;
 - (NSString *)statusIconPathForListObject:(AIListObject *)inObject;
 @end
 
@@ -231,7 +229,6 @@
 	[contextOutHTML release];
 	[nextContextOutHTML release];
 	[statusHTML release];	
-	[fileTransferHTML release];
 	[topicHTML release];
 		
 	[customBackgroundPath release];
@@ -402,8 +399,6 @@
 			template = (contentIsSimilar ? nextContextInHTML : contextInHTML);
 		}
 
-	} else if([[content type] isEqualToString:CONTENT_FILE_TRANSFER_TYPE]) {
-		template = [[fileTransferHTML mutableCopy] autorelease];
 	} else if ([[content type] isEqualToString:CONTENT_TOPIC_TYPE]) {
 		template = topicHTML;
 	}
@@ -568,18 +563,6 @@
 	
 	//Fall back to Resources/Incoming/Content.html if Status isn't present
 	if (!statusHTML) statusHTML = [contentInHTML retain];
-	
-	//TODO: make a generic Request message, rather than having this ft specific one
-	NSMutableString *fileTransferHTMLTemplate;
-	fileTransferHTMLTemplate = [[NSString stringWithContentsOfUTF8File:[styleBundle semiCaseInsensitivePathForResource:@"FileTransferRequest" ofType:@"html"]] mutableCopy];
-	if(!fileTransferHTMLTemplate) {
-		fileTransferHTMLTemplate = [contentInHTML mutableCopy];
-		[fileTransferHTMLTemplate replaceKeyword:@"%message%"
-									  withString:@"<p><img src=\"%fileIconPath%\" style=\"width:32px; height:32px; vertical-align:middle;\"></img><input type=\"button\" onclick=\"%saveFileAsHandler%\" value=\"Download %fileName%\"></p>"];
-	}
-	[fileTransferHTMLTemplate replaceKeyword:@"Download %fileName%"
-						  withString:[NSString stringWithFormat:AILocalizedString(@"Download %@", "%@ will be a file name"), @"%fileName%"]];
-	fileTransferHTML = fileTransferHTMLTemplate;
 }
 
 #pragma mark Scripts
@@ -1070,36 +1053,6 @@
 			}
 		} while (range.location != NSNotFound);
 
-		if ([content isKindOfClass:[ESFileTransfer class]]) { //file transfers are an AIContentMessage subclass
-		
-			ESFileTransfer *transfer = (ESFileTransfer *)content;
-			NSString *fileName = [[transfer remoteFilename] stringByEscapingForXMLWithEntities:nil];
-			NSString *fileTransferID = [[transfer uniqueID] stringByEscapingForXMLWithEntities:nil];
-
-			range = [inString rangeOfString:@"%fileIconPath%"];
-			if (range.location != NSNotFound) {
-				NSString *iconPath = [self iconPathForFileTransfer:transfer];
-				NSImage *icon = [transfer iconImage];
-				do{
-					[[icon TIFFRepresentation] writeToFile:iconPath atomically:YES];
-					[inString safeReplaceCharactersInRange:range withString:iconPath];
-					range = [inString rangeOfString:@"%fileIconPath%"];
-				} while (range.location != NSNotFound);
-			}
-
-			[inString replaceKeyword:@"%fileName%"
-						  withString:fileName];
-			
-			[inString replaceKeyword:@"%saveFileHandler%"
-						  withString:[NSString stringWithFormat:@"client.handleFileTransfer('Save', '%@')", fileTransferID]];
-			
-			[inString replaceKeyword:@"%saveFileAsHandler%"
-						  withString:[NSString stringWithFormat:@"client.handleFileTransfer('SaveAs', '%@')", fileTransferID]];
-			
-			[inString replaceKeyword:@"%cancelRequestHandler%"
-						  withString:[NSString stringWithFormat:@"client.handleFileTransfer('Cancel', '%@')", fileTransferID]];
-		}
-
 		//Message (must do last)
 		range = [inString rangeOfString:@"%message%"];
 		while(range.location != NSNotFound) {
@@ -1344,12 +1297,6 @@
 }
 
 #pragma mark Icons
-
-- (NSString *)iconPathForFileTransfer:(ESFileTransfer *)inObject
-{
-	NSString	*filename = [NSString stringWithFormat:@"TEMP-%@%@.tiff", [inObject uniqueID], [NSString randomStringOfLength:5]];
-	return [[adium cachesPath] stringByAppendingPathComponent:filename];
-}
 
 - (NSString *)statusIconPathForListObject:(AIListObject *)inObject
 {

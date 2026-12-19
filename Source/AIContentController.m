@@ -27,7 +27,6 @@
 #import <Adium/AIContactControllerProtocol.h>
 #import <Adium/AIInterfaceControllerProtocol.h>
 #import <Adium/AIContactAlertsControllerProtocol.h>
-#import <Adium/AIFileTransferControllerProtocol.h>
 #import <Adium/AIAccount.h>
 #import <Adium/AIChat.h>
 #import <Adium/AIContentMessage.h>
@@ -39,8 +38,6 @@
 #import <Adium/AIListGroup.h>
 #import <Adium/AIListObject.h>
 #import <Adium/AIMetaContact.h>
-#import <Adium/ESFileTransfer.h>
-#import <Adium/AITextAttachmentExtension.h>
 #import <AIUtilities/AIArrayAdditions.h>
 #import <AIUtilities/AIAttributedStringAdditions.h>
 #import <AIUtilities/AIColorAdditions.h>
@@ -581,125 +578,12 @@
 #pragma mark -
 
 /*!
- * @brief Send any NSTextAttachments embedded in inContentMessage's message
- *
- * This method will remove such attachments after requesting their files being sent.
- *
- * If the account supports sending images on this message's chat and a file is an image it will be left in the
- * attributed string for processing later by AIHTMLDecoder.
- */
-- (void)handleFileSendsForContentMessage:(AIContentMessage *)inContentMessage
-{
-	if (!inContentMessage.destination ||
-		![inContentMessage.destination isKindOfClass:[AIListContact class]] ||
-		![inContentMessage.chat.account availableForSendingContentType:CONTENT_FILE_TRANSFER_TYPE
-															 toContact:(AIListContact *)inContentMessage.destination]) {
-		//Simply return if we can't do anything about file sends for this message.
-		return;
-	}
-	
-	NSMutableAttributedString	*newAttributedString = nil;
-	NSAttributedString			*attributedMessage = inContentMessage.message;
-	NSUInteger					length = attributedMessage.length;
-
-	if (length) {
-		NSRange						searchRange = NSMakeRange(0,0);
-		NSAttributedString			*currentAttributedString = attributedMessage;
-
-		while (searchRange.location < length) {
-			NSTextAttachment *textAttachment = [currentAttributedString attribute:NSAttachmentAttributeName
-																		  atIndex:searchRange.location
-																   effectiveRange:&searchRange];
-			if (textAttachment) {
-				BOOL shouldSendAttachmentAsFile;
-				//Invariant within the loop, but most calls to handleFileSendsForContentMessage: don't get here at all
-				BOOL canSendImages = [(AIAccount *)[inContentMessage source] canSendImagesForChat:inContentMessage.chat];
-
-				if ([textAttachment isKindOfClass:[AITextAttachmentExtension class]]) {
-					AITextAttachmentExtension *textAttachmentExtension = (AITextAttachmentExtension *)textAttachment;
-					
-					/* Send if:
-					 *		This attachment isn't just for display (i.e. isn't an emoticon) AND
-					 *		This chat can't send images, or it can but this attachment isn't an image
-					 */
-					shouldSendAttachmentAsFile = (![textAttachmentExtension shouldAlwaysSendAsText] &&
-												  (!canSendImages || ![textAttachmentExtension attachesAnImage]));
-					
-				} else {
-					shouldSendAttachmentAsFile = (!canSendImages || ![textAttachment wrapsImage]);
-				}
-
-				if (shouldSendAttachmentAsFile) {
-					if (!newAttributedString) {
-						newAttributedString = [[attributedMessage mutableCopy] autorelease];
-						currentAttributedString = newAttributedString;
-					}
-					
-					NSString	*path;
-					if ([textAttachment isKindOfClass:[AITextAttachmentExtension class]]) {
-						path = [(AITextAttachmentExtension *)textAttachment path];
-						AILog(@"Sending text attachment %@ which has path %@",textAttachment,path);
-					} else {
-						//Write out the file so we can send it if we have a standard NSTextAttachment to send
-						NSFileWrapper *fileWrapper = [textAttachment fileWrapper];
-					
-						//Desired folder: /private/tmp/$UID/`uuidgen`
-						NSString *tmpDir = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSProcessInfo processInfo] globallyUniqueString]];
-						NSString *filename = [fileWrapper preferredFilename];
-						if (!filename) filename = [NSString randomStringOfLength:5];
-						
-						path = [tmpDir stringByAppendingPathComponent:filename];
-
-						if ([fileWrapper writeToFile:tmpDir atomically:YES updateFilenames:YES]) {
-							AILog(@"Wrote out the file to %@ for sending",path);
-						} else {
-							NSLog(@"Failed to write out the file to %@ for sending", path);
-							AILog(@"Failed to write out the file to %@ for sending", path);
-
-							//The transfer is not going to happen so clear path
-							path = nil;
-						}
-					}
-					if (path) {
-						[adium.fileTransferController sendFile:path
-												   toListContact:(AIListContact *)inContentMessage.destination];
-					} else {
-						NSLog(@"-[AIContentController handleFileSendsForContentMessage:]: Warning: Failed to have a path for sending an inline file!");
-						AILog(@"-[AIContentController handleFileSendsForContentMessage:]: Warning: Failed to have a path for sending an inline file for content message %@!",
-							  inContentMessage);
-					}
-
-					//Now remove the attachment
-					[newAttributedString removeAttribute:NSAttachmentAttributeName range:NSMakeRange(searchRange.location,
-																									 searchRange.length)];
-					[newAttributedString replaceCharactersInRange:searchRange withString:@""];
-					//Decrease length by the number of characters we replaced
-					length -= searchRange.length;
-					
-					//And don't increase our location in the searchRange.location += searchRange.length below
-					searchRange.length = 0;
-				}
-			}
-			
-			//Onward and upward
-			searchRange.location += searchRange.length;
-		}
-	}
-	
-	//If any  changes were made, update the AIContentMessage
-	if (newAttributedString) {
-		[inContentMessage setMessage:newAttributedString];
-	}
-}
-
-/*!
  * @brief Handle sending a content object
  *
  * This method must return YES for the content to be displayed
  *
  * For a typing content object, the account is informed.
- * For a message content object, the account is told to send the message; any imbedded file transfers will also be sent.
- * For a file transfer content object, YES is always returned, as this is actually just for display purposes.
+ * For a message content object, the account is told to send the message.
  */
 - (BOOL)processAndSendContentObject:(AIContentObject *)inContentObject
 {
@@ -715,11 +599,8 @@
 		AIContentMessage *contentMessage = (AIContentMessage *)inContentObject;
 		NSString		 *encodedOutgoingMessage;
 
-		//Before we send the message on to the account, we need to look for embedded files which should be sent as file transfers
-		[self handleFileSendsForContentMessage:contentMessage];
-		
 		/* Let the account encode it as appropriate for sending. Note that we succeeded in sending if we have no length
-		 * as that means that somewhere we meant to stop the send -- a file send, an encryption message, etc.
+		 * as that means that somewhere we meant to stop the send -- an encryption message, etc.
 		 */
 		if ([[contentMessage message] length]) {
 			encodedOutgoingMessage = [sendingAccount encodedAttributedStringForSendingContentMessage:contentMessage];
@@ -737,9 +618,6 @@
 				[contentMessage setDisplayContent:NO];
 			}
 		}
-
-	} else if ([inContentObject isKindOfClass:[ESFileTransfer class]]) {
-		success = YES;
 
 	} else if ([inContentObject isKindOfClass:[AIContentNotification class]]) {
 		success = [sendingAccount sendNotificationObject:(AIContentNotification *)inContentObject];

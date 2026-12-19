@@ -25,7 +25,6 @@
 #import <Adium/AIMetaContact.h>
 #import <Adium/AIService.h>
 #import <Adium/AIUserIcons.h>
-#import <Adium/ESFileTransfer.h>
 #import <Adium/AIStatus.h>
 #import <Adium/AIHTMLDecoder.h>
 
@@ -760,16 +759,12 @@
 	NSDictionary	*evaluatedArguments = [command evaluatedArguments];
 	NSString			*message = [evaluatedArguments objectForKey:@"message"];
 	AIAccount		*targetAccount = [evaluatedArguments objectForKey:@"account"];
-	NSString			*filePath = [evaluatedArguments objectForKey:@"filePath"];
 	
 	AIListContact   *targetMessagingContact = self;
-	AIListContact   *targetFileTransferContact = nil;
 
 	if (targetAccount) {
 		if (self.account != account)
 			targetMessagingContact = [adium.contactController contactWithService:self.service account:account UID:self.UID];
-
-		targetFileTransferContact = targetMessagingContact;
 	}
 	
 	//Send any message we were told to send
@@ -804,25 +799,6 @@
 			[adium.contentController sendContentObject:messageContent];
 		} else {
 			AILogWithSignature(@"No contact available to receive a message to %@", self);
-		}
-	}
-	
-	//Send any file we were told to send
-	if (filePath && [filePath length]) {
-		//Make sure we know where we are sending the file - if we don't have a target yet, find the best contact for
-		//sending CONTENT_FILE_TRANSFER_TYPE.
-		if (!targetFileTransferContact) {
-			//Get the target contact.  This could be the same contact, an identical contact on another account, 
-			//or a subcontact (if we're talking about a metaContact, for example)
-			targetFileTransferContact = [adium.contactController preferredContactForContentType:CONTENT_FILE_TRANSFER_TYPE
-																				   forListContact:self];
-		}
-		
-		if (targetFileTransferContact) {
-			[adium.fileTransferController sendFile:filePath toListContact:targetFileTransferContact];
-		} else {
-			AILogWithSignature(@"No contact available to receive files to %@", self);
-			NSBeep();
 		}
 	}
 		

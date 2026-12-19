@@ -69,8 +69,6 @@ typedef enum {
 	BackgroundScale
 } AIWebkitBackgroundType;
 
-@class ESFileTransfer;
-
 /*!
  *	@class AIWebkitMessageViewStyle AIWebkitMessageViewStyle.h
  *	@brief Handles all interaction between the webkit message view controller and the message style, including creating the actual html strings to be appended
@@ -96,7 +94,6 @@ typedef enum {
 	NSString			*contextOutHTML;
 	NSString			*nextContextOutHTML;
 	NSString			*statusHTML;
-	NSString			*fileTransferHTML;
 	NSString			*topicHTML;
 
 	//Style settings

@@ -28,7 +28,7 @@
 @protocol	AIAccountController, AIChatController, AIContactAlertsController, AIDebugController,
 			AIPreferenceController, AIMenuController, AIApplescriptabilityController, AIStatusController,
 			AIContentController, AIToolbarController, AISoundController, AIEmoticonController,
-			AIFileTransferController, AILoginController, AIInterfaceController, AIContactController,
+			AILoginController, AIInterfaceController, AIContactController,
 			AIDockController, AIMediaController;
 
 /// Fadim has no website of its own; its links go to the repository.
@@ -51,7 +51,6 @@
 	NSObject <AIStatusController>						*statusController;
 	NSObject <AIToolbarController>					*toolbarController;
 	NSObject <AIContactAlertsController>			*contactAlertsController;
-	NSObject <AIFileTransferController>				*fileTransferController;
 	NSObject <AIApplescriptabilityController>		*applescriptabilityController;
 	NSObject <AIDebugController>						*debugController;
 

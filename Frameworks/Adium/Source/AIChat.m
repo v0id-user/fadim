@@ -19,7 +19,6 @@
 #import <Adium/AIContentTopic.h>
 #import <Adium/AIListContact.h>
 #import <Adium/AIService.h>
-#import <Adium/ESFileTransfer.h>
 #import <Adium/AIHTMLDecoder.h>
 #import <Adium/AIServiceIcons.h>
 #import <Adium/AIUserIcons.h>
@@ -1018,7 +1017,6 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 - (id)sendScriptCommand:(NSScriptCommand *)command {
 	NSDictionary	*evaluatedArguments = [command evaluatedArguments];
 	NSString		*message = [evaluatedArguments objectForKey:@"message"];
-	NSURL			*fileURL = [evaluatedArguments objectForKey:@"withFile"];
 	
 	//Send any message we were told to send
 	if (message && [message length]) {
@@ -1033,25 +1031,6 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 											   autoreply:NO];
 		
 		[adium.contentController sendContentObject:messageContent];
-	}
-	
-	//Send any file we were told to send to every participating list object (anyone remember the AOL mass mailing zareW scene?)
-	if (fileURL && fileURL.path.length) {
-		
-		for (AIListContact *listContact in self) {
-			AIListContact   *targetFileTransferContact;
-			
-			//Make sure we know where we are sending the file by finding the best contact for
-			//sending CONTENT_FILE_TRANSFER_TYPE.
-			if ((targetFileTransferContact = [adium.contactController preferredContactForContentType:CONTENT_FILE_TRANSFER_TYPE
-																						forListContact:listContact])) {
-				[adium.fileTransferController sendFile:[fileURL path]
-										   toListContact:targetFileTransferContact];
-			} else {
-				AILogWithSignature(@"No contact available to receive files to %@", listContact);
-				NSBeep();
-			}
-		}
 	}
 	
 	return nil;

@@ -46,7 +46,6 @@
 {
 	[label_quitConfirmation setLocalizedString:AILocalizedString(@"Quit Confirmation", "Preference")];
 	[checkBox_confirmBeforeQuitting setLocalizedString:AILocalizedString(@"Confirm before quitting Adium", "Quit Confirmation preference")];
-	[checkBox_quitConfirmFT setLocalizedString:AILocalizedString(@"File transfers are in progress", "Quit Confirmation preference")];
 	[checkBox_quitConfirmUnread setLocalizedString:AILocalizedString(@"There are unread messages", "Quit Confirmation preference")];
 	[checkBox_quitConfirmOpenChats setLocalizedString:AILocalizedString(@"There are open chat windows", "Quit Confirmation preference")];
 	[[matrix_quitConfirmType cellWithTag:AIQuitConfirmAlways] setTitle:AILocalizedString(@"Always","Confirmation preference")];
@@ -61,7 +60,6 @@
 
 	[checkBox_confirmBeforeQuitting setState:[[confirmationDict objectForKey:KEY_CONFIRM_QUIT] boolValue]];
 	[matrix_quitConfirmType selectCellWithTag:[[confirmationDict objectForKey:KEY_CONFIRM_QUIT_TYPE] integerValue]];
-	[checkBox_quitConfirmFT setState:![[confirmationDict objectForKey:KEY_CONFIRM_QUIT_FT] boolValue]];
 	[checkBox_quitConfirmOpenChats setState:![[confirmationDict objectForKey:KEY_CONFIRM_QUIT_OPEN] boolValue]];
 	[checkBox_quitConfirmUnread setState:![[confirmationDict objectForKey:KEY_CONFIRM_QUIT_UNREAD] boolValue]];
 	
@@ -86,12 +84,6 @@
 											group:PREF_GROUP_CONFIRMATIONS];
 		
 		[self configureControlDimming];
-	}
-	
-	if (sender == checkBox_quitConfirmFT) {
-		[adium.preferenceController setPreference:[NSNumber numberWithBool:![sender state]]
-										   forKey:KEY_CONFIRM_QUIT_FT
-											group:PREF_GROUP_CONFIRMATIONS];
 	}
 	
 	if (sender == checkBox_quitConfirmUnread) {
@@ -137,7 +129,6 @@
 	BOOL		enableSpecificConfirmations = (confirmQuitEnabled && [[matrix_quitConfirmType selectedCell] tag] == AIQuitConfirmSelective);
 	
 	[matrix_quitConfirmType	setEnabled:confirmQuitEnabled];
-	[checkBox_quitConfirmFT	setEnabled:enableSpecificConfirmations];
 	[checkBox_quitConfirmUnread	setEnabled:enableSpecificConfirmations];
 	[checkBox_quitConfirmOpenChats setEnabled:enableSpecificConfirmations];
 	

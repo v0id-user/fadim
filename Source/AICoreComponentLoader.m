@@ -115,7 +115,6 @@ NSTimeInterval aggregateComponentLoadingTime = 0.0;
 		@"ESBlockingPlugin",
 		@"ESContactClientPlugin",
 		@"ESContactServersideDisplayName",
-		@"ESFileTransferMessagesPlugin",
 		@"AIListObjectContentsPlugin",
 		@"ESOpenMessageWindowContactAlertPlugin",
 		@"FDNotificationsPlugin",

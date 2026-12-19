@@ -19,12 +19,10 @@
 #import "AIWebKitMessageViewPlugin.h"
 #import "ESWebKitMessageViewPreferences.h"
 #import "AIWebKitDelegate.h"
-#import "ESFileTransferRequestPromptController.h"
 #import "ESWebView.h"
 #import <Adium/AIContactControllerProtocol.h>
 #import <Adium/AIContentControllerProtocol.h>
 #import <Adium/AIMenuControllerProtocol.h>
-#import <Adium/AIFileTransferControllerProtocol.h>
 #import <Adium/AIAccount.h>
 #import <Adium/AIChat.h>
 #import <Adium/AIContentTopic.h>
@@ -36,7 +34,6 @@
 #import <Adium/AIMetaContact.h>
 #import <Adium/AIListObject.h>
 #import <Adium/AIService.h>
-#import <Adium/ESFileTransfer.h>
 #import <Adium/ESTextAndButtonsWindowController.h>
 #import <Adium/AIHTMLDecoder.h>
 #import <AIUtilities/AIArrayAdditions.h>
@@ -699,7 +696,7 @@ static NSArray *draggedTypes = nil;
 		[previousContent release]; previousContent = [dateSeparator retain];
 	}
 	
-	BOOL similar = (previousContent && [content isSimilarToContent:previousContent] && ![content isKindOfClass:[ESFileTransfer class]]);
+	BOOL similar = (previousContent && [content isSimilarToContent:previousContent]);
 	if ([previousContent isKindOfClass:[AIContentStatus class]] && [content isKindOfClass:[AIContentStatus class]] &&
 		[[(AIContentStatus *)previousContent coalescingKey] isEqualToString:[(AIContentStatus *)content coalescingKey]]) {
 		similar = NO;
@@ -1036,32 +1033,16 @@ static NSArray *draggedTypes = nil;
 /*!
  * @brief Handle a drag onto the webview
  * 
- * If we're getting a non-image file, we can handle it immediately.  Otherwise, the drag is the textView's problem.
+ * The drag is the textView's problem.
  */
 - (BOOL)performDragOperation:(id <NSDraggingInfo>)sender
 {
-	NSPasteboard	*pasteboard = [sender draggingPasteboard];
 	BOOL			success = NO;
-	
-	if ([self shouldHandleDragWithPasteboard:pasteboard]) {
-		
-		//Not an image but it is a file - send it immediately as a file transfer
-		NSArray			*files = [pasteboard propertyListForType:NSFilenamesPboardType];
-		NSString		*path;
-		for (path in files) {
-			AIListObject *listObject = chat.listObject;
-			if (listObject) {
-				[adium.fileTransferController sendFile:path toListContact:(AIListContact *)listObject];
-			}
-		}
-		success = YES;
-		
-	} else {
-		NSTextView *textView = [self textView];
-		if (textView) {
-			[[webView window] makeFirstResponder:textView]; //Make it first responder
-			success = [textView performDragOperation:sender];
-		}
+	NSTextView		*textView = [self textView];
+
+	if (textView) {
+		[[webView window] makeFirstResponder:textView]; //Make it first responder
+		success = [textView performDragOperation:sender];
 	}
 	
 	return success;
@@ -1469,26 +1450,6 @@ static NSArray *draggedTypes = nil;
 	return [[adium cachesPath] stringByAppendingPathComponent:filename];
 }
 
-#pragma mark File Transfer
-
-- (void)handleAction:(NSString *)action forFileTransfer:(NSString *)fileTransferID
-{
-	ESFileTransfer *fileTransfer = [ESFileTransfer existingFileTransferWithID:fileTransferID];
-	ESFileTransferRequestPromptController *tc = [fileTransfer fileTransferRequestPromptController];
-
-	if (tc) {
-		AIFileTransferAction a;
-		if ([action isEqualToString:@"SaveAs"])
-			a = AISaveFileAs;
-		else if ([action isEqualToString:@"Cancel"]) 
-			a = AICancel;
-		else
-			a = AISaveFile;
-		
-		[tc handleFileTransferAction:a];
-	}
-}
-
 #pragma mark Topic editing
 - (void)editingDidComplete:(DOMRange *)range
 {
@@ -1638,7 +1599,6 @@ static NSArray *draggedTypes = nil;
 + (BOOL)isSelectorExcludedFromWebScript:(SEL)aSelector
 {
 	if (
-		sel_isEqual(aSelector, @selector(handleAction:forFileTransfer:)) ||
 		sel_isEqual(aSelector, @selector(debugLog:)) ||
 		sel_isEqual(aSelector, @selector(zoomImage:)) ||
 		sel_isEqual(aSelector, @selector(_setDocumentReady))
@@ -1659,7 +1619,6 @@ static NSArray *draggedTypes = nil;
  */
 + (NSString *)webScriptNameForSelector:(SEL)aSelector
 {
-	if (sel_isEqual(aSelector, @selector(handleAction:forFileTransfer:))) return @"handleFileTransfer";
 	if (sel_isEqual(aSelector, @selector(debugLog:))) return @"debugLog";
 	if (sel_isEqual(aSelector, @selector(zoomImage:))) return @"zoomImage";
 	return @"";
