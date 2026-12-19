@@ -13,7 +13,7 @@ Status words:
 
 ```bash
 make                 # build/Debug/Fadim.app
-make unit-test       # 59 tests
+make unit-test       # 60 tests
 make irc-test        # needs ergo and soju; see tests/README.md
 ```
 
@@ -35,7 +35,7 @@ Open items, most useful first:
 | Native arm64 | Done | `make` builds the native architecture; `lipo -archs` on the debug app shows `arm64` |
 | Universal release build | Done | `make release` from clean in 63 s; `lipo -archs` shows `x86_64 arm64`; all scenarios pass on it; the x86_64 half starts under Rosetta (docs/performance.md) |
 | No Electron, no web runtime | Done | AppKit and the system WebKit only |
-| CI | Done | `.github/workflows/ci.yml` builds, runs the unit tests and every integration scenario on a macOS arm64 runner for each push; runs 50415795822, 50416197618 and 50416977700 passed |
+| CI | Done | `.github/workflows/ci.yml` builds, runs the unit tests and every integration scenario on a macOS arm64 runner for each push; run 50425772276 (commit f92581e) passed the 60 unit tests and all seven scenarios |
 | Dependency provenance | Done | docs/dependencies.md |
 
 ### Scope: IRC only
