@@ -837,6 +837,10 @@ def scenario_channel(ctx) -> list[str]:
         "expect-topic #fadim Fadim test topic",
         "wait-text #fadim 20 hello from peer",
         "wait-text #fadim 20 bold and red text",
+        # A mention notifies unless Fadim is in front with that chat open, so put it in the background
+        # first: whether the test copy is in front otherwise depends on the machine's screen.
+        "deactivate",
+        "signal in-background",
         "wait-text #fadim 20 are you there?",
         "expect-notification 10 fadimuser: are you there?",
         "expect-no-notification hello from peer",
@@ -905,6 +909,7 @@ def scenario_channel(ctx) -> list[str]:
         peer.expect(lambda l: "JOIN #fadim" in l and l.startswith(":fadimuser!"), "Fadim joining")
         peer.send("PRIVMSG #fadim :hello from peer")
         peer.send("PRIVMSG #fadim :\x02bold\x02 and \x0304red\x03 text")
+        ctx.wait_signal("in-background", 30)
         peer.send("PRIVMSG #fadim :fadimuser: are you there?")
         peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG #fadim :hello from fadim"), "plain message")
         peer.expect(lambda l: l.startswith(":fadimuser!") and l.endswith("PRIVMSG #fadim :مرحبا بالعالم — نص عربي"), "Arabic message, unchanged")

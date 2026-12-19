@@ -137,6 +137,7 @@
  *   expect-alert <s> <text>           wait for a modal alert whose message contains the text
  *   expect-no-alert <text>            fail if any window on screen shows the text
  *   alert-button <title>              press a button of the open modal alert
+ *   deactivate                        put Fadim behind other apps, and wait until it is
  *   signal <name>                     create <out>/signal-<name> for the test driver
  *   wait-file <s> <name>              wait for the test driver to create <out>/go-<name>
  *
@@ -1524,6 +1525,20 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 	} else if ([command isEqualToString:@"expect-no-alert"]) {
 		for (NSWindow *window in [FDVisibleWindows() arrayByAddingObjectsFromArray:NSApp.modalWindow ? @[NSApp.modalWindow] : @[]]) {
 			if ([FDWindowText(window.contentView) containsString:argument]) FDFail([@"a window shows " stringByAppendingString:argument]);
+		}
+	} else if ([command isEqualToString:@"deactivate"]) {
+		// Put Fadim behind other apps, as when someone works elsewhere. Fadim notifies only for chats
+		// that are not in front of the user. -deactivate can leave an app in front when nothing else takes
+		// over, so hide Fadim, then show its windows again without making it active.
+		if (NSApp.isActive) {
+			FDReport(@"deactivate: Fadim was in front");
+			[NSApp hide:nil];
+			FDPoll(10, @"Fadim to leave the front", ^BOOL{
+				if (NSApp.isActive) return NO;
+				if (NSApp.isHidden) [NSApp unhideWithoutActivation];
+				return !NSApp.isHidden && !NSApp.isActive;
+			});
+			return NO;
 		}
 	} else if ([command isEqualToString:@"signal"]) {
 		[[NSData data] writeToFile:[gOut stringByAppendingPathComponent:[@"signal-" stringByAppendingString:argument]] atomically:YES];
