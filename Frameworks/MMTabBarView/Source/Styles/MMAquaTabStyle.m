@@ -181,7 +181,7 @@ NS_ASSUME_NONNULL_BEGIN
     if (lastAttachedButton.isSliding)
         return;
     
-	NSRect cellFrame = overflowButton.frame;
+    NSRect cellFrame = overflowButton.frame;
         
     NSImage *left = nil;
     NSImage *right = nil;

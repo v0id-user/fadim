@@ -241,7 +241,7 @@ StaticImage(TabNewMetalRollover)
         [[NSColor colorWithCalibratedWhite:0.0 alpha:0.2] set];
     else
         [[NSColor colorWithCalibratedWhite:0.0 alpha:0.1] set];
-	NSRectFillUsingOperation(rect, NSCompositeSourceAtop);
+    NSRectFillUsingOperation(rect, NSCompositeSourceAtop);
 	[NSColor.darkGrayColor set];
 
 	if (orientation == MMTabBarHorizontalOrientation) {
@@ -271,7 +271,7 @@ StaticImage(TabNewMetalRollover)
     if (button.isSliding)
         overflowMode = NO;
     
-	[NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext saveGraphicsState];
 
 	if (cell.state == NSOnState) {
 		// selected tab
@@ -318,7 +318,7 @@ StaticImage(TabNewMetalRollover)
     if (lastAttachedButton.isSliding)
         return;
     
-	NSRect cellFrame = overflowButton.frame;
+    NSRect cellFrame = overflowButton.frame;
 
 	NSColor *lineColor = NSColor.darkGrayColor;
     

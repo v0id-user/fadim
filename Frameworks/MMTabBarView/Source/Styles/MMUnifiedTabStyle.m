@@ -138,7 +138,7 @@ NS_ASSUME_NONNULL_BEGIN
     if (toolbar && toolbar.isVisible)
         gradientRect.size.height -= 1.0;
 
-	if (!tabBarView.isWindowActive) {
+    if (!tabBarView.isWindowActive) {
 		[NSColor.windowBackgroundColor set];
 		NSRectFill(gradientRect);
 	} else {

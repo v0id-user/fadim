@@ -398,7 +398,7 @@ NS_ASSUME_NONNULL_BEGIN
     if (button.isSliding)
         overflowMode = NO;
     
-	if (!showsBaselineSeparator || drawSelected) {
+    if (!showsBaselineSeparator || drawSelected) {
 		// selected tab
 		NSRect aRect = NSMakeRect(cellFrame.origin.x + 0.5, cellFrame.origin.y - 0.5, cellFrame.size.width-1.0, cellFrame.size.height);
 		if (drawSelected) {

@@ -499,7 +499,7 @@ NS_ASSUME_NONNULL_BEGIN
     if (lastAttachedButton.isSliding)
         return;
     
-	NSRect buttonFrame = overflowButton.frame;
+    NSRect buttonFrame = overflowButton.frame;
 
 	NSColor *lineColor = NSColor.grayColor;
     
@@ -790,7 +790,7 @@ NS_ASSUME_NONNULL_BEGIN
         overflowMode = NO;
     
 	//disable antialiasing of bezier paths
-	[NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext saveGraphicsState];
 	[NSGraphicsContext.currentContext setShouldAntialias:NO];
 
 	NSShadow *shadow = [[NSShadow alloc] init];

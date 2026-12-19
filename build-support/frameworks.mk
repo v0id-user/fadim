@@ -45,11 +45,12 @@ $(OBJ)/gen/AHLinkLexer.c: $(AH_DIR)/Source/AHLinkLexer.l
 	@flex -o $@ $<
 AutoHyperlinks_SRCS := $(AH_DIR)/Source/AHHyperlinkScanner.m $(AH_DIR)/Source/AHMarkedHyperlink.m $(OBJ)/gen/AHLinkLexer.c
 $(eval $(call FRAMEWORK,AutoHyperlinks,$(AutoHyperlinks_SRCS),$(AH_DIR)/AutoHyperlinks.framework_Prefix.pch,-I$(AH_DIR)/Source -Wno-unused-function -Wno-sign-compare,-framework Cocoa,$(MRCFLAGS),$(AH_DIR)/Resources/Info.plist,,))
-# The generated lexer lives under $(OBJ) itself, so it needs its own rule.
+# The generated lexer lives under $(OBJ) itself, so it needs its own rule. It is C, so it has no use for
+# Objective-C's exception flag.
 $(OBJ)/AutoHyperlinks/$(OBJ)/gen/AHLinkLexer.o: $(OBJ)/gen/AHLinkLexer.c | headers
 	@mkdir -p $(@D)
 	@echo "  CC   $<"
-	@$(CC) $(BASEFLAGS) -I$(AH_DIR)/Source -Wno-unused-function -Wno-sign-compare -Wno-unneeded-internal-declaration -c $< -o $@
+	@$(CC) $(filter-out -fobjc-exceptions,$(BASEFLAGS)) -I$(AH_DIR)/Source -Wno-unused-function -Wno-sign-compare -Wno-unneeded-internal-declaration -c $< -o $@
 
 # ---- MMTabBarView (BSD) ---------------------------------------------------
 MM_DIR := Frameworks/MMTabBarView

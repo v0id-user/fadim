@@ -216,7 +216,7 @@ static MMTabDragAssistant *sharedDragAssistant = nil;
     if (!pasteboardItem)
         return NSDragOperationNone;
     
-	MMAttachedTabBarButton* const tabBarButton = _attachedTabBarButton;
+    MMAttachedTabBarButton* const tabBarButton = _attachedTabBarButton;
     if (tabBarButton == nil)
         return NSDragOperationNone;
 
@@ -256,7 +256,7 @@ static MMTabDragAssistant *sharedDragAssistant = nil;
     if (!pasteboardItem)
         return NSDragOperationNone;
     
-	NSTabView* sourceTabView = _sourceTabBar.tabView;
+    NSTabView* sourceTabView = _sourceTabBar.tabView;
 	MMAttachedTabBarButton* const tabBarButton = _attachedTabBarButton;
 	if (tabBarButton == nil)
         return NSDragOperationNone;
@@ -329,7 +329,7 @@ static MMTabDragAssistant *sharedDragAssistant = nil;
         return success;
         
         // get info about source on pasteboard
-	NSTabView *sourceTabView = _sourceTabBar.tabView;
+    NSTabView *sourceTabView = _sourceTabBar.tabView;
     NSUInteger sourceIndex = pasteboardItem.sourceIndex;
 	MMAttachedTabBarButton* const tabBarButton = _attachedTabBarButton;
     if (tabBarButton == nil)
@@ -937,7 +937,7 @@ static MMTabDragAssistant *sharedDragAssistant = nil;
     if (!shouldDragSourceWindow && tabBarView.destinationIndexForDraggedItem == NSNotFound)
         return;
 
-	[self setDestinationTabBar:nil];
+    [self setDestinationTabBar:nil];
     [tabBarView setDestinationIndexForDraggedItem:NSNotFound];
     [tabBarView update:YES];
 

@@ -802,7 +802,7 @@ static NSMutableDictionary<NSString*, Class <MMTabStyle>> *registeredStyleClasse
     if (NSMaxRange(range) >= numberOfButtons)
         range.length = numberOfButtons - range.location;
 
-	NSTabViewItem *selectedTabViewItem = _tabView.selectedTabViewItem;
+    NSTabViewItem *selectedTabViewItem = _tabView.selectedTabViewItem;
     
     __block MMAttachedTabBarButton *prevButton = nil;
     
@@ -2598,13 +2598,13 @@ static NSMutableDictionary<NSString*, Class <MMTabStyle>> *registeredStyleClasse
         [aButton bind:@"isProcessing" toObject:dataSource withKeyPath:@"isProcessing" options:nil];
 
         // icon indicator binding
-	[aButton setIcon:nil];
+    [aButton setIcon:nil];
     dataSource = [self _dataSourceForSelector:@selector(icon) withTabViewItem:item];
     if (dataSource)
         [aButton bind:@"icon" toObject:dataSource withKeyPath:@"icon" options:nil];
     
         // object count binding
-	[aButton setObjectCount:0];
+    [aButton setObjectCount:0];
     dataSource = [self _dataSourceForSelector:@selector(objectCount) withTabViewItem:item];
     if (dataSource)
         {
@@ -2621,25 +2621,25 @@ static NSMutableDictionary<NSString*, Class <MMTabStyle>> *registeredStyleClasse
         [aButton bind:@"objectCountColor" toObject:dataSource withKeyPath:@"objectCountColor" options:nil];
 
         // show object count binding
-	[aButton setShowObjectCount:NO];
+    [aButton setShowObjectCount:NO];
     dataSource = [self _dataSourceForSelector:@selector(showObjectCount) withTabViewItem:item];
     if (dataSource)
         [aButton bind:@"showObjectCount" toObject:dataSource withKeyPath:@"showObjectCount" options:nil];
     
         // large image binding
-   	[aButton setLargeImage:nil];
+    [aButton setLargeImage:nil];
     dataSource = [self _dataSourceForSelector:@selector(largeImage) withTabViewItem:item];
     if (dataSource)
         [aButton bind:@"largeImage" toObject:dataSource withKeyPath:@"largeImage" options:nil];
 
         // edited state binding
-	[aButton setIsEdited:NO];
+    [aButton setIsEdited:NO];
     dataSource = [self _dataSourceForSelector:@selector(isEdited) withTabViewItem:item];
     if (dataSource)
         [aButton bind:@"isEdited" toObject:dataSource withKeyPath:@"isEdited" options:nil];
 
         // has close button binding
-	[aButton setHasCloseButton:NO];
+    [aButton setHasCloseButton:NO];
     dataSource = [self _dataSourceForSelector:@selector(hasCloseButton) withTabViewItem:item];
     if (dataSource)
         [aButton bind:@"hasCloseButton" toObject:dataSource withKeyPath:@"hasCloseButton" options:nil];

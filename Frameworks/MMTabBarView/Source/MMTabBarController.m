@@ -125,7 +125,7 @@ static NSInteger potentialMinimumForArray(NSArray<NSNumber *> *array, NSInteger 
 }
 
 #pragma mark -
-#pragma Private Methods
+#pragma mark Private Methods
 
 /*!
     @method     _generateWidthsFromAttachedButtons:
