@@ -884,9 +884,28 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		if (!kept) FDFail([@"keep-connection was not used for " stringByAppendingString:[gAccount UID]]);
 		else if (!connection || connection != kept) FDFail([[gAccount UID] stringByAppendingString:@"'s connection changed"]);
 	} else if ([command isEqualToString:@"debug-log"]) {
-		BOOL *enabled = (BOOL *)dlsym(RTLD_DEFAULT, "AIDebugLoggingEnabled");
-		if (enabled) *enabled = YES;
+		// Debug logging starts off in a release build, and the debug controller watches the Write Debug
+		// Log preference only once AIEnableDebugLogging() has announced it, as the hidden
+		// AIEnableDebugLogging default does at launch. Checks that read the log need it written, so
+		// the step fails unless a line added to the debug log reaches a log file.
+		void (*enable)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "AIEnableDebugLogging");
+		void (*add)(NSString *) = (void (*)(NSString *))dlsym(RTLD_DEFAULT, "AIAddDebugMessage");
+		if (!enable || !add) { FDFail(@"debug-log: Fadim's debug log functions not found"); return YES; }
+		enable();
 		[[adium preferenceController] setPreference:@YES forKey:@"Write Debug Log" group:@"Debug Group"];
+		NSString *folder = [[NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES) objectAtIndex:0]
+		                    stringByAppendingPathComponent:@"Logs/Fadim Debug"];
+		NSString *marker = [@"probe debug-log " stringByAppendingString:[NSUUID UUID].UUIDString];
+		NSData *markerData = [marker dataUsingEncoding:NSUTF8StringEncoding];
+		FDPoll(10, @"a line in Fadim's debug log file", ^BOOL{
+			for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder error:NULL]) {
+				NSData *log = [name.pathExtension isEqualToString:@"log"] ? [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:name]] : nil;
+				if (log && [log rangeOfData:markerData options:0 range:NSMakeRange(0, log.length)].location != NSNotFound) return YES;
+			}
+			add(marker);
+			return NO;
+		});
+		return NO;
 	} else if ([command isEqualToString:@"irc-pref"]) {
 		NSRange equals = [argument rangeOfString:@"=" options:NSBackwardsSearch];
 		if (equals.location == NSNotFound) { FDFail([@"irc-pref needs key=value: " stringByAppendingString:argument]); return YES; }
