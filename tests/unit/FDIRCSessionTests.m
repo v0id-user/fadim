@@ -224,6 +224,27 @@ FD_TEST(tracksMembersModesNicksAndQuits)
 	FDExpectEqual(channel.members.count, 2);
 }
 
+FD_TEST(whoRepliesReachTheUserAndUpdateMembers)
+{
+	// Fadim sends WHO only when the user types /who, so every reply is an answer for them.
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisteredSession(recorder, @"");
+	[session handleLine:@":me!me@h JOIN #fadim"];
+	[session handleLine:@":srv 353 me = #fadim :me alice"];
+	[session handleLine:@":srv 366 me #fadim :End of NAMES"];
+	[recorder.events removeAllObjects];
+	[session handleLine:@":srv 352 me #fadim ali example.org srv alice G :0 Alice Liddell"];
+	[session handleLine:@":srv 315 me #fadim :End of /WHO list."];
+	NSMutableArray *texts = [NSMutableArray array];
+	for (FDIRCEvent *event in recorder.events) {
+		if (event.type == FDIRCEventInfo) [texts addObject:[NSString stringWithFormat:@"%@|%@", event.channel, event.text]];
+	}
+	FDExpectEqualObjects(texts, (@[@"#fadim|alice (ali@example.org) Alice Liddell, away", @"#fadim|End of /WHO list."]));
+	FDIRCMember *alice = [session channelNamed:@"#fadim"].members[@"alice"];
+	FDExpect(alice.away);
+	FDExpectEqualObjects(alice.host, @"example.org");
+}
+
 FD_TEST(caseMappingFoldsBrackets)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];

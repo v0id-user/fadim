@@ -1793,9 +1793,9 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 			if (_channelList.count >= 500) [self flushChannelList:NO];
 			return;
 		case 323: [self flushChannelList:YES]; return;
+		// Fadim sends WHO only when the user types /who: 352, 354 (WHOX) and 315 answer them, so
+		// they go on to the user like any other reply below.
 		case 352: [self handleWho:message]; return;
-		case 354: return;
-		case 315: return;
 		case 730: case 731: {
 			FDIRCEvent *event = [self eventOfType:FDIRCEventMonitor];
 			NSMutableArray *nicks = [NSMutableArray array];
@@ -1956,13 +1956,24 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	FDIRCChannel *channel = [self channelNamed:message.params[1]];
 	NSString *nick = message.params[5];
 	FDIRCMember *member = channel ? [self memberInChannel:channel nick:nick create:NO] : nil;
-	if (!member) return;
-	member.user = message.params[2];
-	member.host = message.params[3];
-	member.away = [message.params[6] hasPrefix:@"G"];
 	NSString *last = message.lastParam;
 	NSRange space = [last rangeOfString:@" "];
-	if (space.location != NSNotFound) member.realname = [last substringFromIndex:space.location + 1];
+	NSString *realname = space.location != NSNotFound ? [last substringFromIndex:space.location + 1] : @"";
+	BOOL away = [message.params[6] hasPrefix:@"G"];
+	if (member) {
+		member.user = message.params[2];
+		member.host = message.params[3];
+		member.away = away;
+		member.realname = realname;
+	}
+
+	FDIRCEvent *event = [self eventOfType:FDIRCEventInfo];
+	event.numeric = message.command;
+	if ([self isChannelName:message.params[1]]) event.channel = message.params[1];
+	event.nick = nick;
+	event.text = [NSString stringWithFormat:@"%@ (%@@%@)%@%@%@", nick, message.params[2], message.params[3],
+	              realname.length ? @" " : @"", [FDIRCFormatting strippedString:realname], away ? @", away" : @""];
+	[self emit:event];
 }
 
 - (void)collectWhois:(FDIRCMessage *)message code:(NSInteger)code
