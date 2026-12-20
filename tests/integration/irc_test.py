@@ -1192,6 +1192,9 @@ def scenario_bouncer(ctx) -> list[str]:
         "wait-offline 10",
         "signal offline",
         "wait-file 30 missed-sent",
+        # No notification for the replay, one for the live mention: both only mean something with
+        # Fadim in the background, as it notifies for nothing in the chat in front of the user.
+        "deactivate",
         "reset-events",
         "irc-password bouncer-pass-1",
         "irc-connect",
@@ -1287,11 +1290,12 @@ def scenario_znc(ctx) -> list[str]:
     zpeer.expect(lambda l: "PONG" in l and "held" in l, "ergo taking the early lines")
 
     steps = [
-        "debug-log",
         f"irc-account fadimz1 127.0.0.1 {relay.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:1", "irc-password fadim/one:znc-pass-1",
         f"irc-account fadimz2 127.0.0.1 {znc.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/two", "irc-password znc-pass-1",
+        # The notification checks below only mean something with Fadim in the background.
+        "deactivate",
         "irc-use fadimz1", "irc-connect", "irc-use fadimz2", "irc-connect",
         "irc-use fadimz1", "wait-online 30", "wait-chat 30 #zone", "wait-text #zone 30 early 3 end",
         "irc-use fadimz2", "wait-online 30", "wait-chat 30 #ztwo", "wait-text #ztwo 30 calm 3 end", "keep-connection",
@@ -1423,11 +1427,12 @@ def scenario_soju(ctx) -> list[str]:
             time.sleep(0.001)
 
     steps = [
-        "debug-log",
         f"irc-account fadims1 127.0.0.1 {relay.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/one", "irc-password soju-pass-1",
         f"irc-account fadims2 127.0.0.1 {soju.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/two", "irc-password soju-pass-1",
+        # The notification check below only means something with Fadim in the background.
+        "deactivate",
         "irc-use fadims1", "irc-connect", "irc-use fadims2", "irc-connect",
         "irc-use fadims1", "wait-online 30", "irc-join #sone", "wait-participant #sone 30 sjpeer",
         "irc-use fadims2", "wait-online 30", "irc-join #stwo", "wait-participant #stwo 30 sypeer", "keep-connection",
