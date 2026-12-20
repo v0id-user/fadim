@@ -1716,6 +1716,21 @@ static void FDUIProbeStart(void)
 	NSString *script = [[[NSProcessInfo processInfo] environment] objectForKey:@"FADIM_PROBE_SCRIPT"];
 	gOut = [[[NSProcessInfo processInfo] environment] objectForKey:@"FADIM_PROBE_OUT"];
 	if (!script || !gOut) return;
+	// Tests run in a copy of Fadim with its own bundle identifier, whose preferences are its own, and
+	// a throwaway home folder for its files. Anywhere else the probe would drive a Fadim someone uses
+	// and write its preferences, so it stops the app before it starts.
+	NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
+	NSString *home = [[[NSProcessInfo processInfo] environment] objectForKey:@"CFFIXED_USER_HOME"];
+	NSMutableArray *refused = [NSMutableArray array];
+	if (![bundleID isEqualToString:@"io.github.v0id-user.fadim.tests"])
+		[refused addObject:[NSString stringWithFormat:@"the app's bundle identifier is %@, not the test copy's", bundleID]];
+	if (home.length == 0)
+		[refused addObject:@"CFFIXED_USER_HOME does not give a throwaway home folder"];
+	if (refused.count) {
+		[[NSFileManager defaultManager] createDirectoryAtPath:gOut withIntermediateDirectories:YES attributes:nil error:NULL];
+		FDReport([@"FAIL probe refused to run: " stringByAppendingString:[refused componentsJoinedByString:@"; "]]);
+		_exit(3);
+	}
 	// The probe belongs in Fadim only. Where SIP does not strip DYLD_* variables (CI runners), a
 	// process Fadim starts, such as osascript, would otherwise try to load it too and die.
 	unsetenv("DYLD_INSERT_LIBRARIES");
