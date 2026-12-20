@@ -56,9 +56,11 @@ Only one run may use the app at a time: two runs would share the test copy's
 preferences.
 
 The test copy's windows show on your screen while it runs, and macOS may bring it
-to the front when it opens a window. A check whose answer depends on that, such
-as whether a mention in the chat in front raises a notification, first puts the
-test copy in the background (the probe's `deactivate`).
+to the front when it opens a window. The probe's `deactivate` puts the test
+copy in the background. macOS can refuse to bring it back to the front, so
+`simulate-foreground` tells only the notification action that the app is active
+for the rest of that launch. The probe selects a real tab with `activate` and
+the server sends the mentions. This does not test macOS focus changes.
 
 The script needs [uv](https://docs.astral.sh/uv/) (it declares its one Python
 dependency inline) and these servers, found on `PATH` or through `FADIM_ERGO`,
@@ -83,7 +85,7 @@ the Mac to sleep or changes its network.
 
 | Scenario | What it checks |
 | --- | --- |
-| `channel` | Join, topic, colors, a mention and its notification with Fadim in the background, Arabic text, `/me`, a `%_uptime` script keyword, a private chat, Get Info, joins and quits, Display > Show Join/Leave Messages turned off and on, `+o`, `/topic`, `/nick`, AppleScript `make new contact` told to an account, the menus' names and the Import from Adium item, the About box, the General pane and log retention, the Messages pane and its style preview, a jump back to the mention's mark, that no menu shows an item twice or one whose action nothing implements and that Status offers no Invisible, that the support folder, logs and caches folder are private, and that nothing is written to Adium's caches |
+| `channel` | Join, topic, colors, mention events and notifications in the background and with simulated activation (quiet in the selected chat, a notification from another tab), Arabic text, `/me`, a `%_uptime` script keyword, a private chat, Get Info, joins and quits, Display > Show Join/Leave Messages turned off and on, `+o`, `/topic`, `/nick`, AppleScript `make new contact` told to an account, the menus' names and the Import from Adium item, the About box, the General pane and log retention, the Messages pane and its style preview, a jump back to the mention's mark, that no menu shows an item twice or one whose action nothing implements and that Status offers no Invisible, that the support folder, logs and caches folder are private, and that nothing is written to Adium's caches |
 | `tls-trust` | A self-signed certificate stops the connection with an alert; Don't Connect leaves the account offline, Trust and Connect connects, and the trust holds for the next connect |
 | `sasl` | SASL PLAIN login to a registered account, confirmed by the server's WHOIS reply |
 | `certfp` | SASL EXTERNAL with a client certificate chosen in the account editor; the choice survives a relaunch, and with the certificate gone Fadim says so and does not connect |

@@ -140,6 +140,7 @@
  *   expect-no-alert <text>            fail if any window on screen shows the text
  *   alert-button <title>              press a button of the open modal alert
  *   deactivate                        put Fadim behind other apps, and wait until it is
+ *   simulate-foreground               report an active app to the notification action for the rest of this launch
  *   signal <name>                     create <out>/signal-<name> for the test driver
  *   wait-file <s> <name>              wait for the test driver to create <out>/go-<name>
  *
@@ -1555,6 +1556,12 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		for (NSWindow *window in [FDVisibleWindows() arrayByAddingObjectsFromArray:NSApp.modalWindow ? @[NSApp.modalWindow] : @[]]) {
 			if ([FDWindowText(window.contentView) containsString:argument]) FDFail([@"a window shows " stringByAppendingString:argument]);
 		}
+	} else if ([command isEqualToString:@"simulate-foreground"]) {
+		// AppKit can refuse activation. Leave the system's focus and Fadim's tab selection alone.
+		Class plugin = objc_getClass("FDNotificationsPlugin");
+		Method active = plugin ? class_getInstanceMethod(plugin, sel_registerName("applicationIsActive")) : NULL;
+		if (active) method_setImplementation(active, imp_implementationWithBlock(^BOOL(id self) { return YES; }));
+		else FDFail(@"cannot simulate an active app for notifications");
 	} else if ([command isEqualToString:@"deactivate"]) {
 		// Put Fadim behind other apps, as when someone works elsewhere. Fadim notifies only for chats
 		// that are not in front of the user. -deactivate can leave an app in front when nothing else takes
