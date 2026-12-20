@@ -6,6 +6,7 @@
 make              # build/Debug/Fadim.app
 make unit-test    # engine tests, no network
 make irc-test     # the app against local IRC servers; see tests/README.md
+make release      # build/Release/Fadim.app, universal
 ```
 
 Only the Command Line Tools are needed. Run `make clean` before measuring the
@@ -45,7 +46,12 @@ bundle: resources deleted from the repository stay in an existing build.
 Test each behavior once, at the lowest layer that can show it: engine behavior in
 `tests/unit`, what the user sees in an integration scenario. Integration tests
 must run against servers on 127.0.0.1 with throwaway accounts, never a public
-network or a real account.
+network or a real account, and only through the test copy of the app that
+`tests/integration/run.sh` makes, never a Fadim someone uses.
+
+A test that receives messages checks every one of them, in order, not only the
+last. Do not delete or weaken a test to make it pass, retry it blindly, or shrink
+its workload; find the cause. A test that cannot run says SKIP and why.
 
 ## Commits
 
