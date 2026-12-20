@@ -33,6 +33,7 @@
  *   choose-popup <item>               choose the item with that title in the visible pop-up menu that has it
  *   expect-popup <item>               fail unless a visible pop-up menu shows that item as its choice
  *   click-button <title>              press the visible button with that title
+ *   time-zone <minutes east of UTC>   change the test process's default time zone only
  *   simulate-sleep / simulate-wake    post the notifications Fadim gets when the Mac goes to sleep and wakes
  *                                     (simulated: the Mac does not sleep)
  *   simulate-unreachable <host> / simulate-reachable <host>
@@ -858,6 +859,8 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			return YES;
 		}
 		FDFail([@"no button " stringByAppendingString:argument]);
+	} else if ([command isEqualToString:@"time-zone"]) {
+		[NSTimeZone setDefaultTimeZone:[NSTimeZone timeZoneForSecondsFromGMT:argument.integerValue * 60]];
 	} else if ([command isEqualToString:@"simulate-sleep"] || [command isEqualToString:@"simulate-wake"]) {
 		// The names AISleepNotification posts on the system's power events.
 		[[NSNotificationCenter defaultCenter] postNotificationName:[command isEqualToString:@"simulate-sleep"] ? @"AISystemWillSleep_Notification"

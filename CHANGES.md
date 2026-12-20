@@ -76,6 +76,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
   several nicks match
 - Transcript search finds logs written before the index existed and rebuilds a
   damaged index
+- Chat logs reuse the timestamp formatter across messages. Half-hour offsets
+  west of UTC now have a single minus sign, as in `-0330`.
 - A transcript search typed a letter at a time no longer ends with no results:
   an older search, ending late, cancelled the newest one
 - A transcript search shows as complete only once it has covered every

@@ -1243,6 +1243,9 @@ def chat_log_times(home: Path, account: str, channel: str) -> dict[str, datetime
     times = {}
     for log in sorted(logs.rglob("*.xml")):
         for stamp, body in re.findall(r'<message [^>]*time="([^"]+)"[^>]*>(.*?)</message>', log.read_text(encoding="utf-8")):
+            # Python also accepts offsets with a colon, which the transcript reader doesn't use.
+            if not re.search(r"(Z|[+-]\d{4})$", stamp):
+                raise Failure(f"unexpected chat log time zone in {stamp!r}")
             text = re.sub(r"<[^>]+>", "", body)
             times.setdefault(text, datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z"))
     return times
@@ -1290,6 +1293,7 @@ def scenario_znc(ctx) -> list[str]:
     zpeer.expect(lambda l: "PONG" in l and "held" in l, "ergo taking the early lines")
 
     steps = [
+        "time-zone 0",
         f"irc-account fadimz1 127.0.0.1 {relay.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:1", "irc-password fadim/one:znc-pass-1",
         f"irc-account fadimz2 127.0.0.1 {znc.port}", "irc-pref IRC:Use SSL=@bool:0",
@@ -1308,6 +1312,8 @@ def scenario_znc(ctx) -> list[str]:
         "signal other-seen",
         # Detached, ZNC records what is said meanwhile and replays its whole buffer at the next attach.
         "irc-use fadimz1", "irc-disconnect", "wait-offline 10", "signal detached", "wait-file 60 missed-sent",
+        # The same logger must pick up a new offset, including the minutes west of UTC.
+        "time-zone -210",
         "irc-password fadim/one:znc-pass-1", "irc-connect", "wait-online 30", "wait-text #zone 30 missed 5 end", "wait 2",
         "expect-count #zone 1 early 1 end", "expect-count #zone 1 live 1 end", "expect-count #zone 1 missed 1 end",
         "expect-count #zone 1 from the other client", "expect-no-notification missed mention",
@@ -1367,6 +1373,8 @@ def scenario_znc(ctx) -> list[str]:
 
     home = ctx.out / "app" / "home"
     times = chat_log_times(home, "fadimz1", "#zone")
+    if "live 1 end" not in times or times["live 1 end"].utcoffset() != datetime.timedelta(0):
+        failures.append("the live message was not logged in UTC")
     said = datetime.datetime.fromtimestamp(missed_said, datetime.timezone.utc)
     for n in range(1, 6):
         logged = times.get(f"missed {n} end")
@@ -1374,6 +1382,8 @@ def scenario_znc(ctx) -> list[str]:
             failures.append(f"missed {n} end is not in the chat log")
         elif abs((logged - said).total_seconds()) > 2:
             failures.append(f"missed {n} end is logged at {logged.isoformat()}, not when it was said ({said.isoformat()})")
+        elif logged.utcoffset() != datetime.timedelta(minutes=-210):
+            failures.append(f"missed {n} end is logged at {logged.isoformat()}, expected the new -0330 offset")
     if chat_log_senders(home, "fadimz1", "#zone").get("from the other client") != "fadimz1":
         failures.append("the other client's line is not logged as Fadim's own")
 
