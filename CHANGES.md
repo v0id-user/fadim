@@ -71,6 +71,9 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
 - Messages typed just before quitting are sent instead of dropped
 - Saved contacts are watched with MONITOR after every connect, and each channel
   is joined once
+- Channels on the same account now write to separate transcripts. Previously,
+  messages from several channels could end up in the first channel's log and
+  search results. Existing transcripts are unchanged.
 - `/list` opens the channel list window; `/who` replies show in the chat
 - Tab puts a lone matching nick in at once; the completion list opens only when
   several nicks match

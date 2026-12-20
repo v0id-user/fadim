@@ -1208,7 +1208,8 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 - (NSString *)keyForChat:(AIChat *)chat
 {
 	AIAccount *account = chat.account;
-	NSString *chatID = (chat.isGroupChat ? [chat identifier] : chat.listObject.UID);
+	// IRC channels have no Adium identifier. Use the normalized name that selects the log folder.
+	NSString *chatID = chat.isGroupChat ? chat.name : chat.listObject.UID;
 	
 	return [NSString stringWithFormat:@"%@.%@-%@", account.service.serviceID, account.UID, chatID];
 }

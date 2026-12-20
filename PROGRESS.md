@@ -147,7 +147,7 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 
 | Requirement | Status | Evidence |
 | --- | --- | --- |
-| Local logging, and none when it is off | Done | `channel` reads the log files; `logs` checks a message received with logging off is in no transcript |
+| Local logging, and none when it is off | Done | `channel` reads the log files. `logs` checks that two channels on one account have separate transcripts and search results, and that a message received with logging off is in no transcript. |
 | Log search | Done | `logs`: through the viewer's search field, two accounts, English and Arabic, 5,000 messages, words typed a letter at a time, each match listed once (overlapping searches fixed in commits e7161d7 and 4b5983f) |
 | Index recovery | Done | `logs`: with the index corrupted, and with it deleted, the same searches give the same results |
 | Retention preference | Done | unit `FDLogRetentionTests`; `channel` and `logs` check an expired transcript goes and is not found |
