@@ -327,16 +327,21 @@
 
 #pragma mark -
 
-/*!
- * @brief Quoted XML attribute value string for string
- *
- * @param str The string to quote
- *
- * @returns An escaped, quoted string for the given string.
- */
-- (NSString *)quotedXMLAttributeValueStringForString:(NSString *)str
+- (void)appendAttributesToString:(NSMutableString *)string
 {
-	return [NSString stringWithFormat:@"\"%@\"", [str stringByEscapingForXMLWithEntities:nil]];
+	NSUInteger index = 0;
+	for (NSString *key in attributeNames) {
+		id value = [attributeValues objectAtIndex:index++];
+		// A system category can give NSString a stringValue that parses email addresses.
+		if (![value isKindOfClass:[NSString class]]) {
+			if ([value respondsToSelector:@selector(stringValue)]) {
+				value = [value stringValue];
+			} else if ([value respondsToSelector:@selector(absoluteString)]) {
+				value = [value absoluteString];
+			}
+		}
+		[string appendFormat:@" %@=\"%@\"", key, [value stringByEscapingForXMLWithEntities:nil]];
+	}
 }
 
 /*!
@@ -347,19 +352,7 @@
 - (void)appendXMLStringtoString:(NSMutableString *)string
 {
 	[string appendFormat:@"<%@", name];
-	if ([attributeNames count]) {
-		NSUInteger attributeIdx = 0U;
-		NSString *key;
-		for (key in attributeNames) {
-			NSString *value = [attributeValues objectAtIndex:attributeIdx++];
-			if ([value respondsToSelector:@selector(stringValue)]) {
-				value = [(NSNumber *)value stringValue];
-			} else if ([value respondsToSelector:@selector(absoluteString)]) {
-				value = [(NSURL *)value absoluteString];
-			}
-			[string appendFormat:@" %@=%@", key, [self quotedXMLAttributeValueStringForString:value]];
-		}
-	}
+	[self appendAttributesToString:string];
 	if ((![contents count]) && (selfCloses)) {
 		[string appendString:@" /"];
 	}
@@ -403,19 +396,7 @@
 - (void)appendUTF8XMLBytesToData:(NSMutableData *)data
 {
 	NSMutableString *startTag = [NSMutableString stringWithFormat:@"<%@", name];
-	if ([self numberOfAttributes]) {
-		NSUInteger attributeIdx = 0U;
-		NSString *key;
-		for (key in attributeNames) {
-			NSString *value = [attributeValues objectAtIndex:attributeIdx++];
-			if ([value respondsToSelector:@selector(stringValue)]) {
-				value = [(NSNumber *)value stringValue];
-			} else if ([value respondsToSelector:@selector(absoluteString)]) {
-				value = [(NSURL *)value absoluteString];
-			}
-			[startTag appendFormat:@" %@=%@", key, [self quotedXMLAttributeValueStringForString:value]];
-		}
-	}
+	[self appendAttributesToString:startTag];
 	if ((![contents count]) && (selfCloses)) {
 		[startTag appendString:@" /"];
 	}
@@ -455,19 +436,7 @@
 - (NSString *)description
 {
 	NSMutableString *string = [NSMutableString stringWithFormat:@"<%@ AIXMLElement:id=\"%p\"", name, self];
-	if ([attributeNames count] && [attributeValues count]) { //there's no way these could be different values, but whatever
-		NSUInteger attributeIdx = 0U;
-		NSString *key;
-		for (key in attributeNames) {
-			NSString *value = [attributeValues objectAtIndex:attributeIdx++];
-			if ([value respondsToSelector:@selector(stringValue)]) {
-				value = [(NSNumber *)value stringValue];
-			} else if ([value respondsToSelector:@selector(absoluteString)]) {
-				value = [(NSURL *)value absoluteString];
-			}
-			[string appendFormat:@" %@=%@", key, [self quotedXMLAttributeValueStringForString:value]];
-		}
-	}
+	[self appendAttributesToString:string];
 	[string appendString:@" />"];
 
 	return [NSString stringWithString:string];

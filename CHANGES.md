@@ -93,3 +93,5 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
   of 3,000 members take 0.2 to 0.4 s instead of 6 to 8 s
 - AppleScript's `make` finds its target with public API instead of a private
   method
+- The transcript writer uses text attributes directly. On macOS 26, converting
+  them to strings again could run the system's email address parser for each line.

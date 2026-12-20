@@ -383,9 +383,10 @@ NSString *AIFontStyleAttributeName  = @"AIFontStyle";
 			NSString *CSSPropertyName = [attributeNamesToCSSPropertyNames objectForKey:key];
 			id obj = [attrs objectForKey:key];
 			if (CSSPropertyName) {
+				// A system category can give NSString a stringValue that parses email addresses.
 				if ([obj respondsToSelector:@selector(CSSRepresentation)]) {
 					obj = [obj CSSRepresentation];
-				} else if ([obj respondsToSelector:@selector(stringValue)]) {
+				} else if (![obj isKindOfClass:[NSString class]] && [obj respondsToSelector:@selector(stringValue)]) {
 					obj = [obj stringValue];
 				} else if ([obj respondsToSelector:@selector(absoluteString)]) {
 					obj = [obj absoluteString];
