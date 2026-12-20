@@ -81,8 +81,34 @@ for 9% of the time: about 0.5 s on Fadim's handling of the 160 lines (reading,
 filters, building the HTML, writing the chat log; about 3 ms a line), and about
 1.2 s on WebKit applying the layer updates the web process sends for each drawn
 change. `busy` and `flood` cost far less per line because lines that arrive
-together are handled and drawn together. This cost has not been reduced.
+together are handled and drawn together.
 
+### Transcript timestamps
+
+The logger now reuses Foundation's ISO 8601 formatter and changes its time zone
+only when the default zone changes. The old writer set and reset the zone for
+every line. Both runs below used the same one-minute `endurance` workload on
+Release. All 480 lines appeared once and in order in each run.
+
+| | Before (be3988c) | With the new writer |
+| --- | --- | --- |
+| Main-thread samples at the logger's timestamp call | 114 of 30,322 | 7 of 31,298 |
+| Fadim CPU while talking, one core | 7.52% | 8.40% |
+
+The timestamp call took less of the sampled time. The two runs show no overall
+CPU saving. Other work varied, including encoding the log's HTML (52 samples
+before and 399 after).
+
+In the separate Release `flood` runs, Fadim used 6.29 s of CPU before and
+5.81 s after for 10,000 lines with every message kept. With the default
+scrollback limit and 20,000 lines, it used 12.16 s before and 10.82 s after.
+These are the `settled` readings for the whole process from one run per build.
+
+To repeat, use the `endurance` command below with `FADIM_ENDURANCE_MINUTES=1`.
+When `endurance/app/signal-talk` appears under the output folder, run
+`sample <pid> 40 1 -file <output>` on that folder's `Fadim-tests.app` process.
+Count the samples at the timestamp call in `AILoggerPlugin`'s
+`contentObjectAdded:` block, including time in its callees.
 
 ## A busy channel
 

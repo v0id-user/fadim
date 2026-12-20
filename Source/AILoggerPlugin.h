@@ -35,7 +35,7 @@
 
 #define XML_LOGGING_NAMESPACE         @"http://purl.org/net/ulf/ns/0.4-02"
 
-@class AIAccount, AIHTMLDecoder, AIChat, ISO8601DateFormatter;
+@class AIAccount, AIHTMLDecoder, AIChat;
 
 @interface AILoggerPlugin : AIPlugin {
 	
@@ -52,7 +52,7 @@
 	NSDictionary        *statusTranslation;
 	BOOL                 logHTML;
 	
-	ISO8601DateFormatter *formatter;
+	NSISO8601DateFormatter *formatter;
 	
 	// Log Indexing
 	NSMutableSet        *dirtyLogSet;

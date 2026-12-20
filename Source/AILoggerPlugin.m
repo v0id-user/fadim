@@ -48,7 +48,6 @@
 #import <AIUtilities/AIToolbarUtilities.h>
 #import <AIUtilities/AIDateFormatterAdditions.h>
 #import <AIUtilities/AIImageAdditions.h>
-#import <AIUtilities/ISO8601DateFormatter.h>
 
 #import <libkern/OSAtomic.h>
 
@@ -235,8 +234,9 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 	jobSemaphore = dispatch_semaphore_create(3 * cpuCount);
     logLoadingPrefetchSemaphore = dispatch_semaphore_create(3 * cpuCount + 1); //prefetch one log
 	
-	formatter = [[ISO8601DateFormatter alloc] init];
-	formatter.includeTime = YES;
+	// Adium transcripts use Z for UTC and offsets like -0330 elsewhere.
+	formatter = [[NSISO8601DateFormatter alloc] init];
+	formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime & ~NSISO8601DateFormatWithColonSeparatorInTimeZone;
 	
 	self.xhtmlDecoder = [[[AIHTMLDecoder alloc] initWithHeaders:NO
 													   fontTags:YES
@@ -955,6 +955,14 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 }
 
 #pragma mark Logging
+- (NSString *)timestampForDate:(NSDate *)date
+{
+	// The default zone can change while a chat stays open. Reconfigure the formatter only then.
+	NSTimeZone *zone = [NSTimeZone defaultTimeZone];
+	if (![formatter.timeZone isEqualToTimeZone:zone]) formatter.timeZone = zone;
+	return [formatter stringFromDate:date];
+}
+
 //Log any content that is sent or received
 - (void)contentObjectAdded:(NSNotification *)notification
 {
@@ -968,7 +976,7 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 		dispatch_group_async(logAppendingGroup, dispatch_get_main_queue(), blockWithAutoreleasePool(^{
 			BOOL			dirty = NO;
 			NSString		*contentType = [content type];
-			NSString		*date = [formatter stringFromDate:[[content date] dateWithCalendarFormat:nil timeZone:nil]];
+			NSString		*date = [self timestampForDate:content.date];
 			
 			if ([contentType isEqualToString:CONTENT_MESSAGE_TYPE] ||
 				[contentType isEqualToString:CONTENT_CONTEXT_TYPE]) {
@@ -1105,7 +1113,7 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 		AIXMLElement *eventElement = [[[AIXMLElement alloc] initWithName:@"event"] autorelease];
 		
 		[eventElement setAttributeNames:[NSArray arrayWithObjects:@"type", @"sender", @"time", nil]
-								 values:[NSArray arrayWithObjects:@"windowOpened", chat.account.UID, [formatter stringFromDate:[[NSDate date] dateWithCalendarFormat:nil timeZone:nil]], nil]];
+								 values:[NSArray arrayWithObjects:@"windowOpened", chat.account.UID, [self timestampForDate:[NSDate date]], nil]];
 		
 		[appender appendElement:eventElement];
 		
@@ -1127,7 +1135,7 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 		AIXMLElement *eventElement = [[[AIXMLElement alloc] initWithName:@"event"] autorelease];
 		
 		[eventElement setAttributeNames:[NSArray arrayWithObjects:@"type", @"sender", @"time", nil]
-								 values:[NSArray arrayWithObjects:@"windowClosed", chat.account.UID, [formatter stringFromDate:[[NSDate date] dateWithCalendarFormat:nil timeZone:nil]], nil]];
+								 values:[NSArray arrayWithObjects:@"windowClosed", chat.account.UID, [self timestampForDate:[NSDate date]], nil]];
 		
 		
 		[appender appendElement:eventElement];
@@ -1187,7 +1195,7 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 		AIXMLElement *eventElement = [[[AIXMLElement alloc] initWithName:@"event"] autorelease];
 		
 		[eventElement setAttributeNames:[NSArray arrayWithObjects:@"type", @"sender", @"time", nil]
-								 values:[NSArray arrayWithObjects:@"windowOpened", chat.account.UID, [formatter stringFromDate:[[NSDate date] dateWithCalendarFormat:nil timeZone:nil]], nil]];
+								 values:[NSArray arrayWithObjects:@"windowOpened", chat.account.UID, [self timestampForDate:[NSDate date]], nil]];
 		
 		[appender appendElement:eventElement];
 		
