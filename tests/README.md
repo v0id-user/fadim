@@ -42,6 +42,9 @@ Your own Fadim and Adium are never touched:
   app named `io.github.v0id-user.fadim.tests`. Its preferences are cleared before
   each fresh launch and removed when the run ends; the settings of a Fadim you use
   are never read or written.
+- The probe stops the app before it starts unless it is that copy and has a
+  throwaway home folder, so loading it into Fadim some other way fails at once
+  and writes nothing.
 - Passwords are given to the account in memory only, and the test client
   certificate is loaded into memory by the probe, so nothing is written to your
   Keychain.
