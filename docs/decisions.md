@@ -132,7 +132,7 @@ an Aqua gel "#", in the glossy style of Mac OS X 10.4 to 10.6. It is drawn in co
 (`build-support/fadim-icon.m`) at every size from 16 to 1024 pixels, so the small
 sizes are drawn for their size rather than scaled down; `make icon` writes
 `Resources/Fadim.icns`, the dock icon pack `Resources/Dock Icons/Fadim.AdiumIcon`
-and the About box images. Drawing it in code keeps it reproducible with the
+and the icon images the About box shows. Drawing it in code keeps it reproducible with the
 Command Line Tools and keeps it under the same license as the rest of Fadim.
 Adium's other dock icon packs stay available in Appearance preferences with their
 authors' credits.

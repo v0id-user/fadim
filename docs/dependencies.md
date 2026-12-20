@@ -44,8 +44,10 @@ Strings and menu items that differ from these nibs are set in code
 ## Artwork, sounds and Xtras
 
 Icons, toolbar art, sounds, emoticons, message styles, contact list layouts and
-themes come from Adium, under its license. The application icon and the About
-box duck are Adium's.
+themes come from Adium, under its license, as does the About box's background.
+The application icon, the Fadim dock icon pack and the icon in the About box are
+Fadim's own, drawn in code by `build-support/fadim-icon.m` (`make icon`); Adium's
+dock icon packs stay with their authors' credits.
 
 ## Removed from Adium
 
@@ -60,5 +62,9 @@ Not needed to build or run Fadim; only `make irc-test` uses them:
 
 - [ergo](https://github.com/ergochat/ergo) 2.19.1 and
   [soju](https://codeberg.org/emersion/soju) 0.11.1, built with Go
+- [ZNC](https://znc.in) 1.10.3, built from its release tarball, checked against
+  its SHA-256, by `tests/integration/build-znc.sh` into
+  `~/.cache/fadim-test-tools`; it needs cmake, or uv to run cmake from PyPI
+- `openssl`, which macOS includes, to make the throwaway client certificate
 - [uv](https://docs.astral.sh/uv/), which installs PyYAML 6 for the test script
   from its inline metadata
