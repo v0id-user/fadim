@@ -104,6 +104,22 @@ The footprint with 300 members was 125 to 130 MB in every earlier run, and
 170.6 MB in this one, where the window was in front; the difference was not
 looked into. Once settled it was back to 82.8 MB.
 
+## Formatting transcript attributes
+
+On macOS 26.3.1, a system framework added a `stringValue` method to
+`NSString` that parsed email addresses. Fadim called it while turning font
+names, sizes and XML attributes into text, even when they were already strings.
+The CSS and XML writers now pass those strings straight through to formatting
+and escaping.
+
+In one Release `endurance` run on be3988c with `FADIM_ENDURANCE_MINUTES=1`,
+26 of 30,322 main-thread samples went through that method. With this change
+alone, none of 31,894 did. Both runs used `sample <pid> 40 1 -file <output>`
+on the harness's `Fadim-tests.app` when `endurance/app/signal-talk` appeared.
+The 480 XML message elements matched in each sender's order after removing
+timestamps. Total CPU while talking went from 7.52% to 9.35% of one core,
+so these runs show no overall speedup.
+
 ## A flood of lines
 
 The `flood` scenario measures Fadim's own reading, apart from any server's
