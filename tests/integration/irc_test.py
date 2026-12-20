@@ -3258,9 +3258,9 @@ def scenario_icon(ctx) -> list[str]:
 
 def scenario_logs(ctx) -> list[str]:
     """Searching transcripts through the transcript viewer's own search field, across two accounts on
-    one server: English and Arabic words, a 5,000-message history, a channel transcript opened from
-    the results, a message received while logging was off, and a transcript the retention setting
-    removed; some words typed a letter at a time, as a fast typist starts a search per letter. Each
+    one server: two channels on one account, English and Arabic words, a 5,000-message history,
+    a channel transcript opened from the results, a message received while logging was off, and a
+    transcript removed by the retention setting. Some words are typed a letter at a time. Each
     search must list each matching transcript once and nothing else. Fadim is then
     launched again with its search index corrupted, and again with it deleted: both times the index
     is rebuilt and the same searches give the same results."""
@@ -3277,10 +3277,12 @@ def scenario_logs(ctx) -> list[str]:
     failures: list[str] = []
 
     talker = ctx.peer("talker", ergo.port)
-    talker.send("JOIN #fadimlog")
-    talker.expect(lambda l: " 366 talker #fadimlog " in l, "talker in #fadimlog")
+    for channel in ("#fadimlog", "#sidelog"):
+        talker.send(f"JOIN {channel}")
+        talker.expect(lambda l, c=channel: f" 366 talker {c} " in l, f"talker in {channel}")
     searches = [
         "log-search 120 zebra.txt zebracorn",
+        "log-search 60 side.txt sidetoken",
         "log-search 60 arabic-one.txt الجميل",
         "log-search 60 arabic-two.txt عليكم",
         "log-search 60 needle.txt needleword",
@@ -3300,7 +3302,10 @@ def scenario_logs(ctx) -> list[str]:
         "wait-online 20",
         "irc-join #fadimlog",
         "wait-participant #fadimlog 20 talker",
+        "irc-join #sidelog",
+        "wait-participant #sidelog 20 talker",
         "signal joined",
+        "wait-text #sidelog 20 sidetoken belongs here",
         "wait-text #fadimlog 20 مرحبا بالعالم الجميل",
         "irc-type #fadimlog my own zebracorn line",
         f"irc-account logtwo 127.0.0.1 {ergo.port}",
@@ -3328,6 +3333,7 @@ def scenario_logs(ctx) -> list[str]:
     try:
         ctx.wait_signal("joined", 40)
         talker.send("PRIVMSG #fadimlog :zebracorn says hello")
+        talker.send("PRIVMSG #sidelog :sidetoken belongs here")
         talker.send("PRIVMSG #fadimlog :مرحبا بالعالم الجميل")
         ctx.wait_signal("two-online", 40)
         talker.send("PRIVMSG logtwo :a zebracorn in private")
@@ -3350,6 +3356,7 @@ def scenario_logs(ctx) -> list[str]:
     keep_debug_log("app-first")
 
     expected = {
+        "side.txt": ["#sidelog"],
         "zebra.txt": ["#fadimlog", "talker"], "zebra-again.txt": ["#fadimlog", "talker"],
         "arabic-one.txt": ["#fadimlog"], "arabic-two.txt": ["talker"], "needle.txt": ["#big"],
         "coffee.txt": ["#big"], "ghost.txt": [], "old.txt": [],
@@ -3369,12 +3376,24 @@ def scenario_logs(ctx) -> list[str]:
     kept = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in logs.rglob("*.xml"))
     if "ghostword" in kept:
         failures.append("a message received while logging was off was written to a transcript")
-    if kept.count("zebracorn says hello") != 1:
-        failures.append(f"the transcripts hold 'zebracorn says hello' {kept.count('zebracorn says hello')} times, not once")
+    # Two tabs can look right even when the logger writes both to the first channel's file.
+    for channel, messages in {
+        "#fadimlog": ["zebracorn says hello", "مرحبا بالعالم الجميل", "my own zebracorn line"],
+        "#sidelog": ["sidetoken belongs here"],
+    }.items():
+        folder = logs / "IRC.logone" / channel
+        transcript = "\n".join(p.read_text(encoding="utf-8") for p in sorted(folder.rglob("*.xml")))
+        for message in messages:
+            local, total = transcript.count(message), kept.count(message)
+            if local != 1 or total != 1:
+                failures.append(f"expected {message!r} once in {channel} only, found {local} there and {total} in all")
+        positions = [transcript.find(message) for message in messages]
+        if positions != sorted(positions):
+            failures.append(f"messages out of order in {channel}'s transcript")
 
     # The index is damaged, then gone; both times Fadim rebuilds it and finds the same transcripts.
     again = ["menu Window/Chat Transcript Viewer", "log-search 120 zebra.txt zebracorn", "log-search 60 arabic-one.txt الجميل",
-             "log-search 60 needle.txt needleword"]
+             "log-search 60 needle.txt needleword", "log-search 60 side.txt sidetoken"]
     for launch, damage in (("corrupt index", "corrupt"), ("missing index", "missing")):
         if not index.exists():
             failures.append(f"{launch}: there was no search index to damage at {index.relative_to(ctx.out)}")
@@ -3396,7 +3415,7 @@ def scenario_logs(ctx) -> list[str]:
         keep_debug_log(f"app-{damage}")
         if status != 0:
             failures.append(f"{launch}: app probe exited {status}")
-        check(ctx.out / f"app-{damage}", launch, {key: expected[key] for key in ("zebra.txt", "arabic-one.txt", "needle.txt")})
+        check(ctx.out / f"app-{damage}", launch, {key: expected[key] for key in ("zebra.txt", "arabic-one.txt", "needle.txt", "side.txt")})
     return failures
 
 
