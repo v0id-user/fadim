@@ -35,7 +35,7 @@ notifications, reports the server's host unreachable and back, and tells the
 connection its path went away and came back, as Network.framework would. The Mac
 does not really sleep and its network does not change during the test, which runs
 on a machine whose network it must not disturb; a real sleep, Wi-Fi or VPN change
-is checked by hand only.
+has not been tested.
 
 ## Untrusted certificates stop the connection
 

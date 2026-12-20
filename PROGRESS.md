@@ -26,7 +26,7 @@ make CONFIG=Release irc-test
 Open work:
 
 1. Sleep, wake and network changes are simulated in tests (`reconnect`); a real
-   sleep, Wi-Fi or VPN change is checked by hand only.
+   sleep, Wi-Fi or VPN change has not been tested.
 2. A mention in the chat in front while Fadim is the active app raises no
    notification, as in Adium. No test covers that case: macOS does not reliably
    let a test bring the test copy to the front.
