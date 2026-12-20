@@ -84,6 +84,6 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
   broke its code signature
 - A channel's member list is updated once for all the lines read from the
   server together, not once per line: 1,000 joins, parts and quits in a channel
-  of 3,000 members take 0.2 s instead of 6.3 s
+  of 3,000 members take 0.2 to 0.4 s instead of 6 to 8 s
 - AppleScript's `make` finds its target with public API instead of a private
   method
