@@ -2243,7 +2243,9 @@ STYLES = ["Gone Dark", "Mockie", "Renkoo", "Smooth Operator", "Stockholm", "mini
 
 def scenario_styles(ctx) -> list[str]:
     """Every bundled message style draws a channel, its header and topic, and messages both ways,
-    with its own stylesheet; a snapshot of each is kept for review."""
+    with its own stylesheet, in a message view that fills its tab and shows the newest line; a
+    snapshot of each is kept for review. Then the window is made larger: the tab in front and a tab
+    that was behind it both fill the window and show their newest line."""
     ergo = ctx.ergo()
     peer = ctx.peer("peer", ergo.port)
     channels = [f"#style{i}" for i in range(len(STYLES))]
@@ -2273,10 +2275,20 @@ def scenario_styles(ctx) -> list[str]:
             f"expect-js {channel} {STYLE_LOADED_JS}",
             f"expect-js {channel} document.getElementById('topicEdit').textContent == 'Topic of {style}'",
             f"select {channel}",
+            f"expect-view-fills {channel}",
             f"wait-js {channel} 10 {LAST_MESSAGE_SHOWN_JS}",
             f"snapshot style-{style.replace(' ', '-')}",
         ]
-    steps += ["irc-disconnect", "wait-offline 10"]
+    steps += [
+        f"resize-window {channels[-1]} 560 460",
+        f"expect-view-fills {channels[-1]}",
+        f"wait-js {channels[-1]} 10 {LAST_MESSAGE_SHOWN_JS}",
+        f"select {channels[0]}",
+        f"expect-view-fills {channels[0]}",
+        f"wait-js {channels[0]} 10 {LAST_MESSAGE_SHOWN_JS}",
+        "snapshot styles-resized",
+        "irc-disconnect", "wait-offline 10",
+    ]
     app = ctx.app(probe_script(*steps), limit=240)
 
     failures: list[str] = []

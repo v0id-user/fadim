@@ -103,7 +103,19 @@
 		
 		//Load the view containing our controls
 		[NSBundle loadNibNamed:MESSAGE_VIEW_NIB owner:self];
-		
+
+		//updateFramesForAccountSelectionView sizes the messages and member list from view_contents. They
+		//also autoresized with it, and a tab coming forward resizes view_contents from the nib's size:
+		//the account selection view, resized first, had them sized to fit, then autoresizing shrank them
+		//by the same amount again and left empty space above them. Only the sizing here applies now,
+		//each time view_contents changes.
+		[splitView_verticalSplit setAutoresizingMask:NSViewNotSizable];
+		[view_contents setPostsFrameChangedNotifications:YES];
+		[[NSNotificationCenter defaultCenter] addObserver:self
+												 selector:@selector(contentsFrameDidChange:)
+													 name:NSViewFrameDidChangeNotification
+												   object:view_contents];
+
 		//Register for the various notification we need
 		[[NSNotificationCenter defaultCenter] addObserver:self
 									   selector:@selector(sendMessage:) 
@@ -624,6 +636,11 @@
 
 //Account Selection ----------------------------------------------------------------------------------------------------
 #pragma mark Account Selection
+- (void)contentsFrameDidChange:(NSNotification *)notification
+{
+	[self updateFramesForAccountSelectionView];
+}
+
 /*!
  * @brief
  */

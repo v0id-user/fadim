@@ -59,6 +59,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
   past about 500 nested messages)
 - The chat follows new messages only while you are at the bottom; scrolling up
   to read is never interrupted (Renkoo's smooth scrolling stops too)
+- A chat that opened in a tab behind another fills its tab when it comes
+  forward; its messages and member list sat in a corner below empty space
 - In the Renkoo style, a chat that got messages in a tab behind another shows
   the newest one when you come back, instead of scrolling down to it from where
   it was

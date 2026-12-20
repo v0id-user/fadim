@@ -93,6 +93,8 @@
  *   user-edit-topic <chat> <text>     double-click the topic, type the text and press Return, as a user
  *   view-state <chat>                 report the message view's queue length and readiness
  *   expect-js <chat> <expression>     fail unless the JavaScript expression is true in the message view
+ *   expect-view-fills <chat>          fail unless the chat's message view reaches the top of its tab
+ *   resize-window <chat> <w> <h>      resize the chat's window, as dragging its corner does
  *   keep-view <chat>                  remember the message view's text, marks and scroll position
  *   kill-web <chat>                   end the message view's WebContent process, as a crash or the system would
  *   expect-view-kept <chat> <s>       wait until the message view shows the kept text, marks and scroll
@@ -1567,6 +1569,25 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			});
 			return NO;
 		}
+	} else if ([command isEqualToString:@"expect-view-fills"]) {
+		// The message view and member list fill the chat's tab: no empty space above them.
+		WKWebView *webView = FDWebView(FDChat(argument));
+		NSView *tab = webView.superview;
+		while (tab && ![tab isKindOfClass:[NSTabView class]]) tab = tab.superview;
+		if (!tab || !webView.window) { FDFail([argument stringByAppendingString:@": its message view is not in a window"]); return YES; }
+		NSRect web = [webView convertRect:webView.bounds toView:nil], area = [tab convertRect:tab.bounds toView:nil];
+		if (NSMaxY(web) < NSMaxY(area) - 4)
+			FDFail([NSString stringWithFormat:@"%@: its message view ends %.0f points below the top of its tab (view %@, tab %@)",
+			        argument, NSMaxY(area) - NSMaxY(web), NSStringFromRect(web), NSStringFromRect(area)]);
+	} else if ([command isEqualToString:@"resize-window"]) {
+		NSArray *w = FDWords(argument, 2);
+		NSWindow *window = ((NSView *)FDWebView(FDChat(w[0]))).window;
+		if (!window) { FDFail([w[0] stringByAppendingString:@": its message view is not in a window"]); return YES; }
+		NSRect frame = window.frame;
+		CGFloat height = [w[2] doubleValue];
+		frame.origin.y += NSHeight(frame) - height;
+		frame.size = NSMakeSize([w[1] doubleValue], height);
+		[window setFrame:frame display:YES];
 	} else if ([command isEqualToString:@"signal"]) {
 		[[NSData data] writeToFile:[gOut stringByAppendingPathComponent:[@"signal-" stringByAppendingString:argument]] atomically:YES];
 	} else if ([command isEqualToString:@"wait-file"]) {
