@@ -14,7 +14,7 @@
  * write to the Free Software Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
-@class AICoreComponentLoader, AICorePluginLoader;
+@class AICoreComponentLoader;
 
 typedef enum {
 	AIQuitConfirmAlways = 0,
@@ -29,7 +29,7 @@ typedef enum {
 @protocol AIAccountController, AIChatController, AIContactAlertsController, AIDebugController, AIEmoticonController,
 		AIPreferenceController, AIMenuController, AIApplescriptabilityController, AIStatusController,
 		AIContentController, AIToolbarController, AISoundController, AIDockController,
-		AIFileTransferController, AILoginController, AIInterfaceController, AIContactController;
+		AILoginController, AIInterfaceController, AIContactController;
 
 @protocol AIAdium <NSObject>
 @property (readonly, nonatomic) NSObject<AIAccountController> *accountController;
@@ -46,12 +46,10 @@ typedef enum {
 @property (readonly, nonatomic) NSObject<AIStatusController> *statusController;
 @property (readonly, nonatomic) NSObject<AIToolbarController> *toolbarController;
 @property (readonly, nonatomic) NSObject<AIContactAlertsController> *contactAlertsController;
-@property (readonly, nonatomic) NSObject<AIFileTransferController> *fileTransferController;
 @property (readonly, nonatomic) NSObject<AIDebugController> *debugController;
 @property (readonly, nonatomic) NSObject<AIApplescriptabilityController> *applescriptabilityController;
 
 @property (readonly, nonatomic) AICoreComponentLoader *componentLoader;
-@property (readonly, nonatomic) AICorePluginLoader *pluginLoader;
 
 @property (readonly, nonatomic) NSString *applicationSupportDirectory;
 - (NSString *)createResourcePathForName:(NSString *)name;
@@ -106,13 +104,6 @@ typedef enum {
 #define ACCOUNT_DISCONNECTED				@"Account_Disconnected"
 
 #define	ACCOUNT_RECEIVED_EMAIL				@"Account_NewMailReceived"
-#define FILE_TRANSFER_REQUEST				@"FileTransfer_Request"
-#define FILE_TRANSFER_CHECKSUMMING			@"FileTransfer_Checksumming"
-#define FILE_TRANSFER_WAITING_REMOTE		@"File_Transfer_WaitingRemote"
-#define FILE_TRANSFER_BEGAN					@"FileTransfer_Began"
-#define FILE_TRANSFER_CANCELLED				@"FileTransfer_Cancelled"
-#define FILE_TRANSFER_FAILED				@"FileTransfer_Failed"
-#define FILE_TRANSFER_COMPLETE				@"FileTransfer_Complete"
 
 #define AIXtrasDidChangeNotification				@"AIXtrasDidChange"
 #define AIApplicationDidFinishLoadingNotification	@"AIApplicationDidFinishLoading"

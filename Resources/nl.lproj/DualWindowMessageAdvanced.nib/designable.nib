@@ -270,7 +270,7 @@
 						<object class="NSButtonCell" key="NSCell" id="19626934">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Verberg als Adium op de achtergrond is</string>
+							<string key="NSContents">Verberg als Fadim op de achtergrond is</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="390532473"/>
 							<int key="NSButtonFlags">1211912703</int>

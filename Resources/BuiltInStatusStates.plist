@@ -24,16 +24,6 @@
 	</dict>
 	<dict>
 		<key>Status Type</key>
-		<real>2</real>
-		<key>Status Name</key>
-		<string>Invisible</string>
-		<key>Mutability Type</key>
-		<real>1</real>
-		<key>Unique ID</key>
-		<real>-1002</real>
-	</dict>
-	<dict>
-		<key>Status Type</key>
 		<real>3</real>
 		<key>Mutability Type</key>
 		<real>1</real>

@@ -6,14 +6,8 @@ syntax: glob
 *.xcworkspace
 *.xcuserdatad
 build
-Icon*
-Docs
-Dependencies/build
-Dependencies/source
-Dependencies/Frameworks
-Dependencies/build.log
-Dependencies/error.log
-Dependencies/framework_maker/*.pyc
+# Finder custom icon files, named "Icon" and a carriage return.
+Icon?
 
 Resources/af/LC_MESSAGES
 Resources/af/LC_MESSAGES

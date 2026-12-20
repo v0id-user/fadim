@@ -14,7 +14,6 @@
  * write to the Free Software Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
 
-#import <Sparkle/SUVersionComparisonProtocol.h>
 
 /*!
  *
@@ -24,19 +23,21 @@
  * You can find more about Adium at <http://www.adium.im/about/>.
  */
 
-@class  AICorePluginLoader, AICoreComponentLoader, SUUpdater;
+@class  AICoreComponentLoader;
 
 @protocol	AIAccountController, AIChatController, AIContactAlertsController, AIDebugController,
 			AIPreferenceController, AIMenuController, AIApplescriptabilityController, AIStatusController,
 			AIContentController, AIToolbarController, AISoundController, AIEmoticonController,
-			AIFileTransferController, AILoginController, AIInterfaceController, AIContactController,
+			AILoginController, AIInterfaceController, AIContactController,
 			AIDockController, AIMediaController;
 
-@interface AIAdium : NSObject <AIAdium, SUVersionComparison> {
+/// Fadim has no website of its own; its links go to the repository.
+#define FADIM_REPOSITORY_PAGE @"https://github.com/v0id-user/fadim"
+
+@interface AIAdium : NSObject <AIAdium> {
 @private
 	IBOutlet	NSObject <AIMenuController>			*menuController;
 	IBOutlet	NSObject <AIInterfaceController>		*interfaceController;
-	IBOutlet	SUUpdater									*updater;
 
 	NSObject <AIAccountController>					*accountController;
 	NSObject <AIChatController>						*chatController;
@@ -50,29 +51,23 @@
 	NSObject <AIStatusController>						*statusController;
 	NSObject <AIToolbarController>					*toolbarController;
 	NSObject <AIContactAlertsController>			*contactAlertsController;
-	NSObject <AIFileTransferController>				*fileTransferController;
 	NSObject <AIApplescriptabilityController>		*applescriptabilityController;
 	NSObject <AIDebugController>						*debugController;
 
 	AICoreComponentLoader		*componentLoader;
-	AICorePluginLoader			*pluginLoader;
 	
 	NSMutableArray					*queuedURLEvents;
 	NSString							*queuedLogPathToShow;
 	BOOL								completedApplicationLoad;
 	NSString							*advancedPrefsName;	
 	BOOL								isQuitting;
-	NSConnection						*connection;
 }
 
 - (IBAction)showAboutBox:(id)sender;
 - (IBAction)showVersionHistory:(id)sender;
 - (IBAction)reportABug:(id)sender;
-- (IBAction)sendFeedback:(id)sender;
-- (IBAction)showForums:(id)sender;
 - (IBAction)showXtras:(id)sender;
 - (IBAction)confirmQuit:(id)sender;
 - (IBAction)contibutingToAdium:(id)sender;
-- (IBAction)donate:(id)sender;
 
 @end

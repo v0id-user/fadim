@@ -132,7 +132,7 @@
 				  error:NULL];
 
 			NSRunAlertPanel(AILocalizedString(@"Sound set upgrade failed", nil),
-							AILocalizedString(@"This version of Adium uses a new format for sound sets. Adium was not able to update the sound set %@ located at %@. It has been disabled.", nil),
+							AILocalizedString(@"This version of Fadim uses a new format for sound sets. Fadim was not able to update the sound set %@ located at %@. It has been disabled.", nil),
 							nil, nil, nil,
               [[inPath lastPathComponent] stringByDeletingPathExtension],
               inPath);
@@ -167,7 +167,7 @@
 			
 		} else {
 			NSRunAlertPanel(AILocalizedString(@"Cannot open sound set", nil),
-							AILocalizedString(@"The sound set %@ is version %i, and this version of Adium does not know how to handle that; perhaps try a later version of Adium.", nil),
+							AILocalizedString(@"The sound set %@ is version %i, and this version of Fadim does not know how to handle that; perhaps try a later version of Fadim.", nil),
 							/*defaultButton*/ nil, /*alternateButton*/ nil, /*otherButton*/ nil,
 							[soundPlistPath lastPathComponent], version);
 			

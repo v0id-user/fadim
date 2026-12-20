@@ -262,7 +262,7 @@
 						<object class="NSButtonCell" key="NSCell" id="208873232">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Skjul når Adium er i bakgrunnen</string>
+							<string key="NSContents">Skjul når Fadim er i bakgrunnen</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="859716403"/>
 							<int key="NSButtonFlags">1211912703</int>

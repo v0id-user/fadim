@@ -275,7 +275,7 @@
 						<object class="NSButtonCell" key="NSCell" id="210582402">
 							<int key="NSCellFlags">67108864</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Skryť Adium keď je v pozadí</string>
+							<string key="NSContents">Skryť Fadim keď je v pozadí</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="811914299"/>
 							<int key="NSButtonFlags">1211912448</int>

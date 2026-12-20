@@ -22,7 +22,6 @@
 #import <Adium/AIContentNotification.h>
 #import <Adium/AIService.h>
 #import <Adium/AIChat.h>
-#import <Adium/ESFileTransfer.h>
 #import "AIStatusItem.h"
 #import "AIStatus.h"
 #import "AdiumAccounts.h"
@@ -427,17 +426,6 @@ typedef enum
 }
 
 /*!
- * @brief Does the account itself display file transfer messages in chat windows?
- *
- * If YES, Adium won't attempt to display messages in chat windows regarding file transfers.
- * If NO, Adium automatically displays appropriate messages in open chats.
- */
-- (BOOL)accountDisplaysFileTransferMessages
-{
-	return NO;
-}
-
-/*!
  * @brief Does the account manage its own cache of serverside contact icons?
  */
 - (BOOL)managesOwnContactIconCache
@@ -590,7 +578,6 @@ typedef enum
  * check for the availiability to send any content of the given type.
  *
  * The default implementation indicates the account, if online, can send messages to any online contact.
- * It can also send files to any online contact if the account subclass conforms to the AIAccount_Files protocol.
  *
  * @param inType A string content type
  * @param inContact The destination contact, or nil to check global availability
@@ -601,10 +588,6 @@ typedef enum
 		[inType isEqualToString:CONTENT_NOTIFICATION_TYPE]) {
 		return (self.online &&
 				(!inContact || inContact.online || inContact.isStranger || [self canSendOfflineMessageToContact:inContact]));
-				
-	} else if ([inType isEqualToString:CONTENT_FILE_TRANSFER_TYPE]) {
-		return (self.online && [self conformsToProtocol:@protocol(AIAccount_Files)] &&
-				(!inContact || inContact.online || inContact.isStranger));
 	}
 
 	return NO;
@@ -899,20 +882,6 @@ typedef enum
 {
 	//Allow secure messaging via OTR for one-on-one chats
 	return !inChat.isGroupChat;
-}
-
-/*!
- * @brief Provide a localized description of the encryption this account provides
- *
- * Returns a localized string which describes the encryption this account supports.
- *
- * @result An <tt>NSString</tt> describing the encryption offerred by this account, if any.
- */
-- (NSString *)aboutEncryption
-{
-	return [NSString stringWithFormat:
-		AILocalizedStringFromTableInBundle(@"Adium provides encryption, authentication, deniability, and perfect forward secrecy over %@ via Off-the-Record Messaging (OTR). If your contact is not using an OTR-compatible messaging system, your contact will be sent a link to the OTR web site when you attempt to connect. For more information on OTR, visit https://otr.cypherpunks.ca/.", nil, [NSBundle bundleForClass:[AIAccount class]], nil),
-		[self.service shortDescription]];
 }
 
 /*!

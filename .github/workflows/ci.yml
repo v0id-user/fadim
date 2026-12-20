@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: build and test (${{ matrix.config }})
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # Release is the universal, optimized build people run; Debug is the one development uses.
+        config: [Debug, Release]
+    env:
+      ERGO_VERSION: v2.19.1
+      SOJU_VERSION: v0.11.1
+      ZNC_VERSION: 1.10.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: make -j"$(sysctl -n hw.ncpu)" CONFIG="${{ matrix.config }}" app
+
+      - name: Unit tests
+        run: make CONFIG="${{ matrix.config }}" unit-test
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      # uv runs the test driver, and cmake for the ZNC build when the runner has none.
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Restore test servers
+        id: servers
+        uses: actions/cache@v4
+        with:
+          path: ~/fadim-test-servers
+          key: servers-${{ runner.os }}-${{ runner.arch }}-ergo-${{ env.ERGO_VERSION }}-soju-${{ env.SOJU_VERSION }}-znc-${{ env.ZNC_VERSION }}-${{ hashFiles('tests/integration/build-znc.sh') }}
+
+      - name: Build test servers
+        if: steps.servers.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/fadim-test-servers
+          git clone --quiet --depth 1 --branch "$ERGO_VERSION" https://github.com/ergochat/ergo "$RUNNER_TEMP/ergo"
+          (cd "$RUNNER_TEMP/ergo" && go build -o ~/fadim-test-servers/ergo .)
+          GOBIN=~/fadim-test-servers go install \
+            "codeberg.org/emersion/soju/cmd/soju@$SOJU_VERSION" \
+            "codeberg.org/emersion/soju/cmd/sojudb@$SOJU_VERSION"
+          tests/integration/build-znc.sh ~/fadim-test-servers/znc
+
+      - name: Integration tests
+        run: |
+          export FADIM_ERGO=~/fadim-test-servers/ergo
+          export FADIM_SOJU=~/fadim-test-servers/soju
+          export FADIM_SOJUDB=~/fadim-test-servers/sojudb
+          export FADIM_ZNC=~/fadim-test-servers/znc/bin/znc
+          export FADIM_REQUIRE_SERVERS=1
+          make CONFIG="${{ matrix.config }}" irc-test
+
+      - name: Keep the test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: irc-test-output-${{ matrix.config }}
+          path: build/${{ matrix.config }}/tests/irc
+          retention-days: 7

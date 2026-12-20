@@ -26,9 +26,7 @@
 #import <AIUtilities/AIImageAdditions.h>
 #import <AIUtilities/AIToolbarUtilities.h>
 
-#define ADIUM_XTRAS_PAGE		AILocalizedString(@"http://xtras.adium.im/","Adium xtras page. Localized only if a translated version exists.")
 #define DELETE					AILocalizedStringFromTable(@"Delete", @"Buttons", nil)
-#define GET_MORE_XTRAS			AILocalizedStringFromTable(@"Get More Xtras", @"Buttons", "Button in the Xtras Manager to go to xtras.adium.im to get more adiumxtras")
 
 #define MINIMUM_SOURCE_LIST_WIDTH 40
 
@@ -183,10 +181,6 @@ NSInteger categorySort(id categoryA, id categoryB, void * context)
 		AILocalizedString(@"Menu Bar Icons", "AdiumXtras category name"), @"Name",
 		[NSImage imageNamed:@"AdiumMenuBarIcons"], @"Image", nil]];
 
-	[categories addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-						   [NSNumber numberWithInteger:AIPluginsDirectory], @"Directory",
-						   AILocalizedString(@"Plugins", "AdiumXtras category name"), @"Name",
-						   [NSImage imageNamed:@"AdiumPlugin"], @"Image", nil]];
 
 	
 	[categories sortUsingFunction:categorySort context:NULL];
@@ -359,11 +353,6 @@ NSInteger categorySort(id categoryA, id categoryB, void * context)
 						  contextInfo:nil];
 }
 
-- (IBAction)browseXtras:(id)sender
-{
-	[[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:ADIUM_XTRAS_PAGE]];
-}
-
 - (IBAction)checkForUpdates:(id)sender
 {
 	
@@ -500,16 +489,6 @@ NSInteger categorySort(id categoryA, id categoryB, void * context)
 											action:@selector(deleteXtra:)
 											  menu:nil];
 
-	[AIToolbarUtilities addToolbarItemToDictionary:toolbarItems
-									withIdentifier:@"getmoreXtras"
-											 label:GET_MORE_XTRAS
-									  paletteLabel:GET_MORE_XTRAS
-										   toolTip:GET_MORE_XTRAS
-											target:self
-								   settingSelector:@selector(setImage:)
-									   itemContent:[NSImage imageNamed:@"xtras_duck" forClass:[self class]]
-											action:@selector(browseXtras:)
-											  menu:nil];
 	
 	[[self window] setToolbar:toolbar];
 }	
@@ -521,7 +500,7 @@ NSInteger categorySort(id categoryA, id categoryB, void * context)
 
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar*)toolbar
 {
-    return [NSArray arrayWithObjects:@"getmoreXtras", NSToolbarFlexibleSpaceItemIdentifier, @"delete", nil];
+    return [NSArray arrayWithObjects:NSToolbarFlexibleSpaceItemIdentifier, @"delete", nil];
 }
 
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar*)toolbar

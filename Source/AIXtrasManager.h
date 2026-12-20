@@ -54,7 +54,6 @@
 - (void) showXtras;
 - (void) loadXtras;
 - (NSArray *) arrayOfXtrasAtPaths:(NSArray *)paths;
-- (IBAction) browseXtras:(id)sender;
 - (IBAction) deleteXtra:(id)sender;
 - (IBAction) checkForUpdates:(id)sender;
 - (void) updatePreview;

@@ -270,7 +270,7 @@
 						<object class="NSButtonCell" key="NSCell" id="974054049">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Masquer quand Adium est en arrière plan</string>
+							<string key="NSContents">Masquer quand Fadim est en arrière plan</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="658421053"/>
 							<int key="NSButtonFlags">1211912703</int>

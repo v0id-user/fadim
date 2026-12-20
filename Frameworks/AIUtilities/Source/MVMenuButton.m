@@ -75,17 +75,19 @@
 	controlSize = inControlSize;
 
 	//Update our containing toolbar item's size so it will scale with us
+	// macOS 11 and later also ask for NSControlSizeLarge; it gets the regular size, as any
+	// size this switch does not know would scale the icon to nothing.
 	switch (controlSize) {
-		case NSRegularControlSize:
-			targetSize = NSMakeSize(32, 32);
-			break;
 		case NSSmallControlSize:
 			targetSize = NSMakeSize(24, 24);
 			break;
 		case NSMiniControlSize:
-			targetSize = NSMakeSize(16, 16); /*XXX Numbers right?*/
+			targetSize = NSMakeSize(16, 16);
 			break;
-	}	
+		default:
+			targetSize = NSMakeSize(32, 32);
+			break;
+	}
 	
 	[toolbarItem setMinSize:targetSize];
 	[toolbarItem setMaxSize:targetSize];

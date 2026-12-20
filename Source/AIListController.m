@@ -25,7 +25,6 @@
 #import <Adium/AIContentMessage.h>
 #import <Adium/AIInterfaceControllerProtocol.h>
 #import <Adium/AISortController.h>
-#import <Adium/ESFileTransfer.h>
 #import <Adium/AIListContact.h>
 #import <Adium/AIListGroup.h>
 #import <Adium/AIListObject.h>
@@ -803,7 +802,7 @@
 		
 	} else if ((availableType = [[info draggingPasteboard] availableTypeFromArray:[NSArray arrayWithObjects:
 																				   NSFilenamesPboardType, AIiTunesTrackPboardType, nil]])) {
-		//Drag and Drop file transfer for the contact list.
+		//Files dropped on a contact go into the message entry of a chat with it.
 		if ([item isKindOfClass:[AIListContact class]]) {
 			NSArray			*files = nil;
 			NSString		*file;
@@ -929,7 +928,7 @@
 								   @selector(mergeContactSheetDidEnd:returnCode:contextInfo:),
 								   nil,
 								   [context retain], //we're responsible for retaining the content object
-								   AILocalizedString(@"Once combined, Adium will treat these contacts as a single individual both on your contact list and when sending messages.\n\nYou may un-combine these contacts by getting info on the combined contact.","Explanation of metacontact creation"));
+								   AILocalizedString(@"Once combined, Fadim will treat these contacts as a single individual both on your contact list and when sending messages.\n\nYou may un-combine these contacts by getting info on the combined contact.","Explanation of metacontact creation"));
 }	
 
 - (void)mergeContactSheetDidEnd:(NSWindow *)sheet returnCode:(NSInteger)returnCode contextInfo:(void *)contextInfo

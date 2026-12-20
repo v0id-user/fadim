@@ -1,0 +1,1 @@
+Vendored from https://github.com/adium/MMTabBarView at b884539385da35dfed856c3a782aa1bb6484f621 (archive SHA-256 4733631274099abc47d50cfb3343dfcd434800c724989b7fe1c3f6070eb19d48). Asset catalog images flattened into Resources/ so the framework builds without actool.

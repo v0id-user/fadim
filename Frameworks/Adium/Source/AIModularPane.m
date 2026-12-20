@@ -131,4 +131,29 @@
 	return NO;
 }
 
+- (void)removeObsoleteViews:(NSArray *)views
+{
+	NSRect removed = NSZeroRect;
+	for (NSView *obsolete in views) {
+		if (![obsolete isKindOfClass:[NSView class]] || obsolete.superview != view) continue;
+		removed = NSUnionRect(removed, obsolete.frame);
+		[obsolete removeFromSuperview];
+	}
+	if (NSIsEmptyRect(removed)) return;
+
+	// The pane's coordinates grow upward: what sat above the removed band drops by its
+	// height, what sat below stays, and the pane loses that height.
+	CGFloat gap = NSHeight(removed);
+	for (NSView *subview in view.subviews) {
+		if (NSMinY(subview.frame) >= NSMaxY(removed)) {
+			NSRect frame = subview.frame;
+			frame.origin.y -= gap;
+			subview.frame = frame;
+		}
+	}
+	NSRect frame = view.frame;
+	frame.size.height -= gap;
+	view.frame = frame;
+}
+
 @end

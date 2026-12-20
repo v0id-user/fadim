@@ -19,7 +19,6 @@
 #import <Adium/AIContentTopic.h>
 #import <Adium/AIListContact.h>
 #import <Adium/AIService.h>
-#import <Adium/ESFileTransfer.h>
 #import <Adium/AIHTMLDecoder.h>
 #import <Adium/AIServiceIcons.h>
 #import <Adium/AIUserIcons.h>
@@ -109,6 +108,7 @@ static int nextChatNumber = 0;
 	[participatingContacts release];
 	[participatingContactsFlags release];
 	[participatingContactsAliases release];
+	[contactsLeftMeanwhile release];
 	[dateOpened release];
 	[ignoredListContacts release];
 	[pendingOutgoingContentObjects release];
@@ -423,6 +423,37 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 	[participatingContacts sortUsingFunction:userListSort context:self];
 }
 
+- (void)beginParticipantChanges
+{
+	participantChangeDepth++;
+}
+
+- (void)endParticipantChanges
+{
+	if (!participantChangeDepth || --participantChangeDepth) return;
+	if (participantsChangedMeanwhile) {
+		participantsChangedMeanwhile = NO;
+		[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged object:self];
+	}
+	[contactsLeftMeanwhile removeAllObjects];
+}
+
+- (void)participantsChanged
+{
+	if (participantChangeDepth) {
+		participantsChangedMeanwhile = YES;
+	} else {
+		[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged object:self];
+	}
+}
+
+- (void)keepContactsLeavingMeanwhile:(NSArray *)contacts
+{
+	if (!participantChangeDepth || !contacts.count) return;
+	if (!contactsLeftMeanwhile) contactsLeftMeanwhile = [[NSMutableArray alloc] init];
+	[contactsLeftMeanwhile addObjectsFromArray:contacts];
+}
+
 /*!
  * @brief Remove the saved values for a contact
  *
@@ -710,6 +741,7 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 		
 		//make sure removing it from the array doesn't deallocate it immediately, since we need it for -chat:removedListContact:
 		[inObject retain];
+		[self keepContactsLeavingMeanwhile:[NSArray arrayWithObject:inObject]];
 		
 		[participatingContacts removeObject:inObject];
 		
@@ -737,6 +769,8 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 
 - (void)removeAllParticipatingContactsSilently
 {
+	[self keepContactsLeavingMeanwhile:participatingContacts];
+
 	/* Note that allGroupChatsContainingContact won't count this chat if it's already marked as not open */
 	for (AIListContact *listContact in self) {
 		if (listContact.isStranger &&
@@ -750,8 +784,7 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 	[participatingContactsFlags removeAllObjects];
 	[participatingContactsAliases removeAllObjects];
 
-	[[NSNotificationCenter defaultCenter] postNotificationName:Chat_ParticipatingListObjectsChanged
-											  object:self];
+	[self participantsChanged];
 }
 
 @synthesize expanded;
@@ -1018,7 +1051,6 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 - (id)sendScriptCommand:(NSScriptCommand *)command {
 	NSDictionary	*evaluatedArguments = [command evaluatedArguments];
 	NSString		*message = [evaluatedArguments objectForKey:@"message"];
-	NSURL			*fileURL = [evaluatedArguments objectForKey:@"withFile"];
 	
 	//Send any message we were told to send
 	if (message && [message length]) {
@@ -1033,25 +1065,6 @@ NSComparisonResult userListSort (id objectA, id objectB, void *context)
 											   autoreply:NO];
 		
 		[adium.contentController sendContentObject:messageContent];
-	}
-	
-	//Send any file we were told to send to every participating list object (anyone remember the AOL mass mailing zareW scene?)
-	if (fileURL && fileURL.path.length) {
-		
-		for (AIListContact *listContact in self) {
-			AIListContact   *targetFileTransferContact;
-			
-			//Make sure we know where we are sending the file by finding the best contact for
-			//sending CONTENT_FILE_TRANSFER_TYPE.
-			if ((targetFileTransferContact = [adium.contactController preferredContactForContentType:CONTENT_FILE_TRANSFER_TYPE
-																						forListContact:listContact])) {
-				[adium.fileTransferController sendFile:[fileURL path]
-										   toListContact:targetFileTransferContact];
-			} else {
-				AILogWithSignature(@"No contact available to receive files to %@", listContact);
-				NSBeep();
-			}
-		}
 	}
 	
 	return nil;

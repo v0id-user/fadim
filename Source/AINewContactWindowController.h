@@ -21,7 +21,6 @@
 #define KEY_ADD_CONTACT_TO		@"Add Contacts to account"
 
 @class AIAccount, AIService, AILocalizationButton, AILocalizationTextField;
-@class ABPerson;
 
 @interface AINewContactWindowController : AIWindowController <AIListObjectObserver> {
 	IBOutlet	NSPopUpButton				*popUp_contactType;
@@ -47,13 +46,11 @@
 	NSString						*contactName;
 	AIService						*service;
 	AIAccount						*initialAccount;
-	ABPerson						*person;
 }
 
 - (id)initWithContactName:(NSString *)inName service:(AIService *)inService account:(AIAccount *)inAccount;
 - (void)showOnWindow:(NSWindow *)parentWindow __attribute__((ns_consumes_self));
 - (IBAction)cancel:(id)sender;
 - (IBAction)addContact:(id)sender;
-- (IBAction)searchInAB:(id)sender;
 
 @end

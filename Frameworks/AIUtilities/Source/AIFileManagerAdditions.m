@@ -157,7 +157,7 @@
     if (! folderURL)
         return nil;
 	
-	[folderURL autorelease];
+    [folderURL autorelease];
     
     return [folderURL path];
 }

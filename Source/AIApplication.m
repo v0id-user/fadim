@@ -15,6 +15,7 @@
  */
 
 #import "AIApplication.h"
+#import "AIAdium.h"
 #import <Adium/AIDockControllerProtocol.h>
 #import "AIMessageWindow.h"
 #import "AIURLHandlerPlugin.h"
@@ -232,6 +233,12 @@
 	NSString *url = [command directParameter];
 	[[NSNotificationCenter defaultCenter] postNotificationName:AIURLHandleNotification object:url];
 	return nil;
+}
+
+/// Fadim's guide is the README in its repository.
+- (void)showHelp:(id)sender
+{
+	[[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:FADIM_REPOSITORY_PAGE @"#readme"]];
 }
 
 #pragma mark Debugging

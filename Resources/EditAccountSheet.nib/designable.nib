@@ -405,7 +405,7 @@ AAMAAAABAAEAAAFTAAMAAAAEAAAFwgAAAAAACAAIAAgACAABAAEAAQABA</bytes>
 							<object class="NSButtonCell" key="NSCell" id="1032138300">
 								<int key="NSCellFlags">67239424</int>
 								<int key="NSCellFlags2">0</int>
-								<string key="NSContents">Connect when Adium opens</string>
+								<string key="NSContents">Connect when Fadim opens</string>
 								<reference key="NSSupport" ref="1042395138"/>
 								<reference key="NSControlView" ref="625373468"/>
 								<int key="NSButtonFlags">1211912703</int>

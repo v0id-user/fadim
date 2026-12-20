@@ -17,10 +17,6 @@
 #import "AICreateCommand.h"
 #import "NSStringScriptingAdditions.h"
 
-@interface NSScriptObjectSpecifier(NSPrivate)
-+ (NSScriptObjectSpecifier *)_objectSpecifierFromDescriptor:(NSAppleEventDescriptor *)desc inCommandConstructionContext:(id)context;
-@end
-
 @implementation AICreateCommand
 /**
  * @brief Overrides default NSCreateCommand behavior when creating an object; rather than calling alloc/init, calls make<Key>WithProperties:
@@ -30,7 +26,6 @@
  */
 - (id)performDefaultImplementation
 {
-#warning This uses a Private API
 	NSScriptClassDescription *newObjectDescription = [self createClassDescription];	
 	id target = [self subjectsSpecifier];
 
@@ -63,17 +58,13 @@
 }
 
 /**
- * @brief returns the object in the 'subj' key in this apple event.
- *
- * This uses a private API. It's the only way I've found to get the target of the 'make' command, which is necessary 
- * in order to override performDefaultImplementation.
+ * @brief The object the 'make' command was told to, from the event's 'subj' attribute; nil for the application.
  */
 - (id)subjectsSpecifier
 {
-	NSAppleEventDescriptor *subjDesc = [[self appleEvent] attributeDescriptorForKeyword: 'subj'];
-	if ([subjDesc aeDesc] && [subjDesc aeDesc]->descriptorType == typeNull)
+	NSAppleEventDescriptor *subjDesc = [[self appleEvent] attributeDescriptorForKeyword:'subj'];
+	if (!subjDesc || subjDesc.descriptorType == typeNull)
 		return nil;
-	NSScriptObjectSpecifier *subjSpec = [NSScriptObjectSpecifier _objectSpecifierFromDescriptor: subjDesc inCommandConstructionContext: nil];
-	return [subjSpec objectsByEvaluatingSpecifier];
+	return [[NSScriptObjectSpecifier objectSpecifierWithDescriptor:subjDesc] objectsByEvaluatingSpecifier];
 }
 @end

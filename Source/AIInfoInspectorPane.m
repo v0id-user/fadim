@@ -18,7 +18,6 @@
 #import <Adium/AIInterfaceControllerProtocol.h>
 #import <Adium/AIHTMLDecoder.h>
 #import <AIUtilities/AIDateFormatterAdditions.h>
-#import <AddressBook/AddressBook.h>
 #import <Adium/AIContactControllerProtocol.h>
 #import <Adium/AIStatusIcons.h>
 #import <Adium/AIListGroup.h>
@@ -43,7 +42,6 @@
 - (void)updateAccountName:(AIListObject *)inObject;
 - (void)updateStatusIcon:(AIListObject *)inObject;
 - (void)updateAlias:(AIListObject *)inObject;
-- (void)addAddressBookInfoToProfileArray:(NSMutableArray *)profileArray forContact:(AIListContact *)inContact;
 - (void)addTooltipEntriesToProfileArray:(NSMutableArray *)profileArray forContact:(AIListContact *)inContact;
 - (NSAttributedString *)attributedStringProfileForListObject:(AIListObject *)inObject;
 - (void)updateProfile:(NSAttributedString *)infoString context:(AIListObject *)object;
@@ -400,7 +398,6 @@
 	if (!profileArray) profileArray = [NSMutableArray array];
 
 	[self addTooltipEntriesToProfileArray:profileArray forContact:(AIListContact *)inObject];
-	[self addAddressBookInfoToProfileArray:profileArray forContact:(AIListContact *)inObject];
 
 	// Don't do anything if we have nothing to display.
 	if ([profileArray count] == 0) {
@@ -673,158 +670,7 @@
 	return fileName;
 }
 
-#pragma mark Address Book
 
-- (void)addMultiValue:(ABMultiValue *)value forProperty:(NSString *)property ofType:(ABPropertyType)propertyType toProfileArray:(NSMutableArray *)profileArray
-{
-	NSUInteger count = [value count];
-	NSInteger i;
-	for (i = 0; i < count; i++) {
-		NSString *label = ABLocalizedPropertyOrLabel([value labelAtIndex:i]);
-		id innerValue = [value valueAtIndex:i];
-		switch (propertyType) {
-			case kABMultiStringProperty:
-				if ([(NSString *)innerValue length]) {
-					[profileArray addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-											 [NSString stringWithFormat:@"%@ (%@)", ABLocalizedPropertyOrLabel(property), label], KEY_KEY,
-											 (NSString *)innerValue, KEY_VALUE,
-											 nil]];
-				}
-				break;
-			case kABMultiIntegerProperty:
-			case kABMultiRealProperty:
-				if ([(NSNumber *)innerValue integerValue] != 0) {
-					[profileArray addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-											 [NSString stringWithFormat:@"%@ (%@)", ABLocalizedPropertyOrLabel(property), label], KEY_KEY,
-											 [(NSNumber *)innerValue stringValue], KEY_VALUE,
-											 nil]];
-				}
-				break;				
-			case kABMultiDateProperty:
-				if (innerValue) {
-					[NSDateFormatter withLocalizedDateFormatterPerform:^(NSDateFormatter *dateFormatter){
-						[profileArray addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-												 [NSString stringWithFormat:@"%@ (%@)", ABLocalizedPropertyOrLabel(property), label], KEY_KEY,
-												 [dateFormatter stringFromDate:(NSDate *)innerValue], KEY_VALUE,
-												 nil]];
-					}];
-				}
-				break;
-			case kABMultiArrayProperty:
-			case kABMultiDictionaryProperty:
-			case kABMultiDataProperty:
-			default:
-				/* Ignore Array, Dictionary, and Data properties */
-				break;
-		}
-	}
-}
-
-- (void)addAddressBookInfoToProfileArray:(NSMutableArray *)profileArray forContact:(AIListContact *)inContact
-{
-	ABPerson *person = [inContact addressBookPerson];
-	if (!person) return;
-	
-	NSString *title = [person valueForProperty:kABTitleProperty];
-	NSString *firstName = [person valueForProperty:kABFirstNameProperty];
-	NSString *middleName = [person valueForProperty:kABMiddleNameProperty];
-	NSString *lastName = [person valueForProperty:kABLastNameProperty];
-	NSString *suffix = [person valueForProperty:kABSuffixProperty];
-
-	NSMutableString *name = [NSMutableString string];
-	if (title) {
-		[name appendString:title];
-		if (firstName || middleName || lastName)
-			[name appendString:@" "];
-	}
-	if (firstName) {
-		[name appendString:firstName];
-		if (middleName || lastName)
-			[name appendString:@" "];
-	}			
-	if (middleName) {
-		[name appendString:middleName];
-		if (lastName)
-			[name appendString:@" "];
-	}			
-	if (lastName) {
-		[name appendString:lastName];
-	}
-	if (suffix) {
-		if ([name length])
-			[name appendString:@", "];
-		[name appendString:suffix];
-	}
-	
-	if ([name length]) {
-		[profileArray addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-								 AILocalizedString(@"Full Name", nil), KEY_KEY,
-								 name, KEY_VALUE, nil]];
-	}
-	
-	NSString *property;
-	NSArray *propertiesToInclude;
-	
-	propertiesToInclude = [NSArray arrayWithObjects:
-						   kABJobTitleProperty, kABDepartmentProperty, kABOrganizationProperty,		/* Work info */
-						   kABHomePageProperty, kABURLsProperty,									/* Web sites */
-						   kABEmailProperty, kABPhoneProperty, kABAddressProperty,					/* Contact info */
-						   kABBirthdayProperty, kABOtherDatesProperty,								/* Dates */
-						   kABRelatedNamesProperty,													/* Relationships */
-						   kABNoteProperty,															/* Notes */
-						   nil];
-
-	for (property in propertiesToInclude) {
-		if ([person valueForProperty:property]) {
-			id value = [person valueForProperty:property];
-			ABPropertyType propertyType = [ABPerson typeOfProperty:property];
-			switch (propertyType) {
-				case kABErrorInProperty:
-					/* Ignore errors */
-					break;
-				case kABStringProperty:
-					if ([value length]) {
-						[profileArray addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-												 ABLocalizedPropertyOrLabel(property), KEY_KEY,
-												 (NSString *)value, KEY_VALUE,
-												 nil]];
-					}
-					break;
-				case kABIntegerProperty:
-				case kABRealProperty:
-					if ([value integerValue] != 0) {
-						[profileArray addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-												 ABLocalizedPropertyOrLabel(property), KEY_KEY,
-												 [(NSNumber *)value stringValue], KEY_VALUE,
-												 nil]];
-					}
-				case kABDateProperty:
-					if (value) {
-						[NSDateFormatter withLocalizedDateFormatterPerform:^(NSDateFormatter *dateFormatter){
-							[profileArray addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-													 ABLocalizedPropertyOrLabel(property), KEY_KEY,
-													 [dateFormatter stringFromDate:(NSDate *)value], KEY_VALUE,
-													 nil]];
-						}];
-					}
-				case kABArrayProperty:
-				case kABDictionaryProperty:
-				case kABDataProperty:
-					/* Ignore arrays, dictionaries, and data */
-					break;
-				case kABMultiStringProperty:
-				case kABMultiIntegerProperty:
-				case kABMultiRealProperty:
-				case kABMultiDateProperty:
-				case kABMultiArrayProperty:
-				case kABMultiDictionaryProperty:
-				case kABMultiDataProperty:
-					[self addMultiValue:value forProperty:property ofType:propertyType toProfileArray:profileArray];
-					break;
-			}
-		}			
-	}
-}
 
 - (void)addTooltipEntriesToProfileArray:(NSMutableArray *)profileArray forContact:(AIListContact *)inContact
 {

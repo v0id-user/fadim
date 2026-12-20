@@ -177,19 +177,32 @@
 	Fadomatic.prototype._updateOpacity = null;
 
 	// overload scrollingo for smooth scroll.
-	var intervall_scroll;
+	var intervall_scroll, scrolled_to;
 	function scrollToBottom() {
-		//document.body.scrollTop = (document.body.scrollHeight-window.innerHeight);
-		//return;
 		if ( intervall_scroll ) clearInterval( intervall_scroll );
+		followingBottom = true;
+		// A view in a tab behind another, or in a covered window, is hidden and its timers barely run: the
+		// animation would stay where it was and play out when the reader comes back. Go straight to the
+		// newest message instead, as the other styles do.
+		if ( document.hidden ) {
+			window.scrollTo(0, document.body.scrollHeight);
+			lastScrollY = window.scrollY;
+			return;
+		}
+		scrolled_to = window.scrollY;
 		intervall_scroll = setInterval( function() {
+			// The reader, or the view putting back their place, moved it since the last step or stopped it
+			// following new messages: stop there.
+			if ( !followingBottom || window.scrollY != scrolled_to ) {
+				clearInterval( intervall_scroll );
+				return;
+			}
 			var target_scroll = (document.body.scrollHeight-window.innerHeight);
 			var scrolldiff = target_scroll - window.scrollY;
 			if ( window.scrollY != target_scroll ) {
-				var saved_scroll = window.scrollY;
 				window.scrollTo(0, window.scrollY + scrolldiff / 5 + ( scrolldiff >= 0 ? (scrolldiff != 0 ) : -1 ));
+				scrolled_to = window.scrollY;
 			} else {
-				saved_scroll = -1;
 				clearInterval( intervall_scroll );
 			}
 		} , 10 );

@@ -36,10 +36,9 @@ typedef enum {
 	AIContactsEventHandlerGroup = 0,
 	AIMessageEventHandlerGroup,
 	AIAccountsEventHandlerGroup,
-	AIFileTransferEventHandlerGroup,
 	AIOtherEventHandlerGroup
 } AIEventHandlerGroupType;
-#define EVENT_HANDLER_GROUP_COUNT 5
+#define EVENT_HANDLER_GROUP_COUNT 4
 
 @protocol AIContactAlertsController <AIController>
 /*!

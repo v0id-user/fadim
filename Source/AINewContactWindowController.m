@@ -19,8 +19,6 @@
 #import <Adium/AIInterfaceControllerProtocol.h>
 #import "AINewContactWindowController.h"
 #import "AINewGroupWindowController.h"
-#import "OWABSearchWindowController.h"
-#import <Adium/AIAddressBookController.h>
 #import <AIUtilities/AIMenuAdditions.h>
 #import <AIUtilities/AIPopUpButtonAdditions.h>
 #import <AIUtilities/AIStringAdditions.h>
@@ -31,7 +29,6 @@
 #import <Adium/AIService.h>
 #import <Adium/AIServiceIcons.h>
 #import <Adium/AIServiceMenu.h>
-#import <AddressBook/ABPerson.h>
 
 #define ADD_CONTACT_PROMPT_NIB	@"AddContact"
 #define DEFAULT_GROUP_NAME		AILocalizedString(@"Contacts",nil)
@@ -91,7 +88,6 @@
 		service = [inService retain];
 		initialAccount = [inAccount retain];
 		contactName = [inName retain];
-		person = nil;
 	}
 	
 	return self;
@@ -109,7 +105,6 @@
 	[contactName release];
 	[service release];
 	[initialAccount release];
-	[person release];
 	[checkedAccounts release];
 
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -131,8 +126,8 @@
 	[textField_inGroup setLocalizedString:AILocalizedString(@"In Group:",nil)];
 	[textField_addToAccounts setLocalizedString:AILocalizedString(@"On Accounts:",nil)];
 	
-	[textField_searchInAB setAlwaysMoveRightAnchoredWindow:YES];
-	[textField_searchInAB setLocalizedString:AILocalizedString(@"Search In Address Book",nil)];
+	// The nib's Address Book search link has no Address Book to search in Fadim.
+	[textField_searchInAB setHidden:YES];
 
 	[button_add setLocalizedString:AILocalizedString(@"Add",nil)];
 	[button_cancel setLocalizedString:AILocalizedString(@"Cancel",nil)];
@@ -219,10 +214,6 @@
 				
 				[account addContact:contact toGroup:group];
 				
-				//Remember the ABPerson's unique ID associated with this contact
-				if (person)
-					[contact setAddressBookPerson:person];
-
 				//Force this contact to show up on the user's list for a little bit, even if it is offline
 				//Otherwise they have no good feedback that a contact was added at all.
 				[contact setValue:[NSNumber numberWithBool:YES] forProperty:@"New Object" notify:YES];
@@ -238,49 +229,6 @@
 	}
 }
 
-/*!
- * @brief Display a sheet for searching a person within the AB database.
- */
-- (IBAction)searchInAB:(id)sender
-{
-	OWABSearchWindowController *abSearchWindow;
-	abSearchWindow = [[OWABSearchWindowController promptForNewPersonSearchOnWindow:[self window]
-																	initialService:service] retain];
-	[abSearchWindow setDelegate:self];
-}
-
-/*!
- * @brief Callback from OWABSearchWindowController
- */
-- (void)absearchWindowControllerDidSelectPerson:(OWABSearchWindowController *)controller
-{
-	ABPerson *selectedPerson = [controller selectedPerson];
-	
-	if (selectedPerson) {
-		NSString *selectedScreenName = [controller selectedScreenName];
-		NSString *selectedName = [controller selectedName];
-		AIService *selectedService = [controller selectedService];
-		
-		if (selectedScreenName)
-			[textField_contactName setStringValue:[service normalizeUID:selectedScreenName removeIgnoredCharacters:YES]];
-		
-		if (selectedName)
-			[textField_contactAlias setStringValue:selectedName];
-		
-		if (selectedService) {
-			[popUp_contactType selectItemWithTitle:[selectedService shortDescription]];
-			[self selectServiceType:nil];
-		}
-		
-		[person release];
-		person = [selectedPerson retain];
-		
-		[self configureControlDimming];
-	}
-	
-	//Clean up
-	[controller release];
-}
 
 - (void)controlTextDidChange:(NSNotification *)aNotification
 {

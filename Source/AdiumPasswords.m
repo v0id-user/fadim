@@ -28,30 +28,23 @@
 #import "ESAccountPasswordPromptController.h"
 #import "ESProxyPasswordPromptController.h"
 
-#define KEY_PERFORMED_ACCOUNT_PASSWORD_UPGRADE @"Adium 1.3: Account Passwords Upgraded"
+/* Fadim's Keychain items use their own protocol code, so they never match, read or replace the items
+ * Adium keeps under 'AdIM' for an account with the same server and nick. */
+#define FADIM_KEYCHAIN_PROTOCOL FOUR_CHAR_CODE('FdIM')
 
 @interface AdiumPasswords ()
 + (dispatch_queue_t)queue;
-- (NSString *)_oldStyleAccountNameForAccount:(AIAccount *)inAccount;
-- (NSString *)_passKeyForAccount:(AIAccount *)inAccount;
 - (NSString *)_accountNameForAccount:(AIAccount *)inAccount;
 - (NSString *)_accountNameForSpecialPassword:(AISpecialPasswordType)inType account:(AIAccount *)inAccount name:(NSString *)inName;
 - (NSString *)_serverNameForAccount:(AIAccount *)inAccount;
 - (NSString *)_accountNameForProxyServer:(NSString *)proxyServer userName:(NSString *)userName;
 - (NSString *)_passKeyForProxyServer:(NSString *)proxyServer;
-- (void)_upgradeAccountPasswordKeychainEntries;
 @end
 
 @implementation AdiumPasswords
 
-/*!
- * @brief Finish Initing
- *
- * Requires that all accounts have been loaded
- */
-- (void)controllerDidLoad 
- {
-	[self _upgradeAccountPasswordKeychainEntries];
+- (void)controllerDidLoad
+{
 }
 
 + (dispatch_queue_t)queue {
@@ -79,7 +72,7 @@
 	[[AIKeychain defaultKeychain_error:&error] setInternetPassword:inPassword
 														 forServer:[self _serverNameForAccount:inAccount]
 														   account:[self _accountNameForAccount:inAccount]
-														  protocol:FOUR_CHAR_CODE('AdIM')
+														  protocol:FADIM_KEYCHAIN_PROTOCOL
 															 error:&error];
 	if (error) {
 		OSStatus err = (OSStatus)[error code];
@@ -105,7 +98,7 @@
 	AIKeychain	*keychain = [AIKeychain defaultKeychain_error:&error];
 	[keychain deleteInternetPasswordForServer:[self _serverNameForAccount:inAccount]
 									  account:[self _accountNameForAccount:inAccount]
-									 protocol:FOUR_CHAR_CODE('AdIM')
+									 protocol:FADIM_KEYCHAIN_PROTOCOL
 										error:&error];
 
 	if (error) {
@@ -132,7 +125,7 @@
 	AIKeychain	*keychain = [AIKeychain defaultKeychain_error:&error];
 	NSString	*password = [keychain internetPasswordForServer:[self _serverNameForAccount:inAccount]
 														account:[self _accountNameForAccount:inAccount]
-													   protocol:FOUR_CHAR_CODE('AdIM')
+													   protocol:FADIM_KEYCHAIN_PROTOCOL
 														  error:&error];
 	
 	if (error) {
@@ -245,7 +238,7 @@
 														 forServer:[self _passKeyForProxyServer:server]
 														   account:[self _accountNameForProxyServer:server 
 																						   userName:userName]
-														  protocol:FOUR_CHAR_CODE('AdIM')
+														  protocol:FADIM_KEYCHAIN_PROTOCOL
 															 error:&error];
 	if (error) {
 		OSStatus err = (OSStatus)[error code];
@@ -280,7 +273,7 @@
 	NSString	*password = [keychain internetPasswordForServer:[self _passKeyForProxyServer:server]
 														account:[self _accountNameForProxyServer:server 
 																						userName:userName]
-													   protocol:FOUR_CHAR_CODE('AdIM')
+													   protocol:FADIM_KEYCHAIN_PROTOCOL
 														  error:&error];
 	if (error) {
 		OSStatus err = (OSStatus)[error code];
@@ -335,7 +328,7 @@
 	[[AIKeychain defaultKeychain_error:&error] setInternetPassword:inPassword
 														 forServer:[self _serverNameForAccount:inAccount]
 														   account:[self _accountNameForSpecialPassword:inType account:inAccount name:inName.lowercaseString]
-														  protocol:FOUR_CHAR_CODE('AdIM')
+														  protocol:FADIM_KEYCHAIN_PROTOCOL
 															 error:&error];
 	if (error) {
 		OSStatus err = (OSStatus)[error code];
@@ -361,7 +354,7 @@
 	AIKeychain	*keychain = [AIKeychain defaultKeychain_error:&error];
 	NSString	*password = [keychain internetPasswordForServer:[self _serverNameForAccount:inAccount]
 														account:[self _accountNameForSpecialPassword:inType account:inAccount name:inName.lowercaseString]
-													   protocol:FOUR_CHAR_CODE('AdIM')
+													   protocol:FADIM_KEYCHAIN_PROTOCOL
 														  error:&error];
 	if (error) {
 		OSStatus err = (OSStatus)[error code];
@@ -404,20 +397,6 @@
 #pragma mark Password Keys
 
 /*!
- * @brief Old-style Keychain identifier for an account
- */
-- (NSString *)_oldStyleAccountNameForAccount:(AIAccount *)inAccount{
-	return [NSString stringWithFormat:@"%@.%@", inAccount.service.serviceID, inAccount.internalObjectID];
-}
-- (NSString *)_passKeyForAccount:(AIAccount *)inAccount{
-	if ([[adium.loginController userArray] count] > 1) {
-		return [NSString stringWithFormat:@"Adium.%@.%@", adium.loginController.currentUser, [self _oldStyleAccountNameForAccount:inAccount]];
-	} else {
-		return [NSString stringWithFormat:@"Adium.%@",[self _oldStyleAccountNameForAccount:inAccount]];
-	}
-}
-
-/*!
  * @brief New-style Keychain identifier for an account
  */
 - (NSString *)_accountNameForAccount:(AIAccount *)inAccount {
@@ -451,57 +430,9 @@
 }
 - (NSString *)_passKeyForProxyServer:(NSString *)proxyServer{
 	if ([[adium.loginController userArray] count] > 1) {
-		return [NSString stringWithFormat:@"Adium.%@.%@",[adium.loginController currentUser],proxyServer];
+		return [NSString stringWithFormat:@"Fadim.%@.%@",[adium.loginController currentUser],proxyServer];
 	} else {
-		return [NSString stringWithFormat:@"Adium.%@",proxyServer];	
-	}
-}
-
-#pragma mark Upgrade code
-
-/*!
- * @brief Changes the naming of the Keychain password entries from AdIM://Adium.{Service ID}.{Account internalObjectID} to AdIM://{Service ID}.{Account UID}.
- */
-- (void)_upgradeAccountPasswordKeychainEntries
-{
-	if (![[NSUserDefaults standardUserDefaults] boolForKey:KEY_PERFORMED_ACCOUNT_PASSWORD_UPGRADE]) {
-		NSError			*error;
-		AIKeychain		*keychain = [AIKeychain defaultKeychain_error:&error];
-		
-		for (AIAccount *account in adium.accountController.accounts) {
-			NSString *password = [keychain internetPasswordForServer:[self _passKeyForAccount:account]
-												   account:[self _oldStyleAccountNameForAccount:account]
-												  protocol:FOUR_CHAR_CODE('AdIM')
-													 error:&error];
-			if (error) {
-				OSStatus err = (OSStatus)[error code];
-				if (err != errSecItemNotFound) {
-					NSDictionary *userInfo = [error userInfo];
-					NSLog(@"could not retrieve password for account %@: %@ returned %ld (%@)", [self _oldStyleAccountNameForAccount:account], [userInfo objectForKey:AIKEYCHAIN_ERROR_USERINFO_SECURITYFUNCTIONNAME], (long)err, [userInfo objectForKey:AIKEYCHAIN_ERROR_USERINFO_ERRORDESCRIPTION]);
-				}
-			} else {
-				[self setPassword:password forAccount:account];
-				
-				// Delete old keychain entry
-				[keychain deleteInternetPasswordForServer:[self _passKeyForAccount:account]
-												  account:[self _oldStyleAccountNameForAccount:account]
-												 protocol:FOUR_CHAR_CODE('AdIM')
-													error:&error];
-				if (error) {
-					OSStatus err = (OSStatus)[error code];
-					/*errSecItemNotFound: no entry in the keychain. a harmless error.
-					 *we don't get here at all for noErr (error will be nil).
-					 */
-					if (err != errSecItemNotFound) {
-						NSDictionary *userInfo = [error userInfo];
-						NSLog(@"could not delete password for account %@: %@ returned %ld (%@)", [self _oldStyleAccountNameForAccount:account], [userInfo objectForKey:AIKEYCHAIN_ERROR_USERINFO_SECURITYFUNCTIONNAME], (long)err, [userInfo objectForKey:AIKEYCHAIN_ERROR_USERINFO_ERRORDESCRIPTION]);
-					}
-				}
-			}
-		}
-		
-		[[NSUserDefaults standardUserDefaults] setBool:YES
-												forKey:KEY_PERFORMED_ACCOUNT_PASSWORD_UPGRADE];
+		return [NSString stringWithFormat:@"Fadim.%@",proxyServer];	
 	}
 }
 

@@ -22,7 +22,6 @@
 #import <Adium/AIChatControllerProtocol.h>
 #import <Adium/AIContentControllerProtocol.h>
 #import <Adium/AIMenuControllerProtocol.h>
-#import <Adium/AIAuthorizationRequestsWindowController.h>
 #import <AIUtilities/AIAttributedStringAdditions.h>
 #import <AIUtilities/AIColorAdditions.h>
 #import <AIUtilities/AIFontAdditions.h>
@@ -41,15 +40,15 @@
 #import <Adium/AIService.h>
 #import <Adium/AIServiceIcons.h>
 #import <Adium/AISortController.h>
-#import <Adium/AIMessageWindowController.h>
-#import <Adium/AIMessageTabViewItem.h>
+#import "AIMessageWindowController.h"
+#import "AIMessageTabViewItem.h"
 #import "KNShelfSplitView.h"
 #import <Adium/AIContactList.h>
 #import "AIListOutlineView.h"
 
 #import "AIMessageViewController.h"
 
-#define ERROR_MESSAGE_WINDOW_TITLE		AILocalizedString(@"Adium : Error","Error message window title")
+#define ERROR_MESSAGE_WINDOW_TITLE		AILocalizedString(@"Fadim : Error","Error message window title")
 #define LABEL_ENTRY_SPACING				4.0f
 #define DISPLAY_IMAGE_ON_RIGHT			NO
 
@@ -80,7 +79,6 @@
 - (void)toggleUserlistSide:(id)sender;
 - (void)clearDisplay:(id)sender;
 - (IBAction)closeContextualChat:(id)sender;
-- (void)openAuthorizationWindow:(id)sender;
 - (void)didReceiveContent:(NSNotification *)notification;
 - (void)adiumDidFinishLoading:(NSNotification *)inNotification;
 - (void)flashTimer:(NSTimer *)inTimer;
@@ -227,15 +225,6 @@
 	[adium.menuController addContextualMenuItem:menuItem toLocation:Context_Tab_Action];
 	[menuItem release];
 	
-	// Authorization requests menu item
-	menuItem = [[NSMenuItem alloc] initWithTitle:AILocalizedStringFromTableInBundle(@"Authorization Requests",nil, [NSBundle bundleForClass:[AIAuthorizationRequestsWindowController class]], nil)
-										  target:self
-										  action:@selector(openAuthorizationWindow:)
-								   keyEquivalent:@""];
-	
-	[adium.menuController addMenuItem:menuItem toLocation:LOC_Window_Auxiliary];
-	[menuItem release];
-
     //Observe content so we can open chats as necessary
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(didReceiveContent:) 
 									   name:CONTENT_MESSAGE_RECEIVED object:nil];
@@ -1066,14 +1055,6 @@
 
 //Window Menu ----------------------------------------------------------------------------------------------------------
 #pragma mark Window Menu
-
-/*!
- * @brief Open the authorization requests window.
- */
-- (void)openAuthorizationWindow:(id)sender
-{
-	[[AIAuthorizationRequestsWindowController sharedController] showWindow:nil];
-}
 
 /*!
  * @brief Make a chat window active

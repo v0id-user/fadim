@@ -15,6 +15,8 @@
  */
 
 #import "AILoggerPlugin.h"
+#import "FDLogRetention.h"
+#import "AILogTextContent.h"
 #import "AIChatLog.h"
 #import "AILogFromGroup.h"
 #import "AILogToGroup.h"
@@ -50,9 +52,7 @@
 
 #import <libkern/OSAtomic.h>
 
-#import "AILogFileUpgradeWindowController.h"
 
-#import <AIUtilities/AdiumSpotlightImporter.h>
 
 #pragma mark Defines
 #pragma mark -
@@ -80,8 +80,6 @@
 #pragma mark -
 
 //GetMetadataForFile.m
-NSData *CopyDataForURL(CFStringRef contentTypeUTI, NSURL *urlToFile);
-CFStringRef CopyTextContentForFileData(CFStringRef contentTypeUTI, NSURL *urlToFile, NSData *fileData);
 
 @interface AILoggerPlugin ()
 // class methods
@@ -92,9 +90,6 @@ CFStringRef CopyTextContentForFileData(CFStringRef contentTypeUTI, NSURL *urlToF
 // Installation methods
 - (void)_configureMenuItems;
 - (void)_initLogIndexing;
-- (void)_upgradeLogExtensions;
-- (void)_upgradeLogPermissions;
-- (void)_reimportLogsToSpotlightIfNeeded;
 
 //  Action methods
 - (void)showLogViewer:(id)sender;
@@ -185,7 +180,25 @@ static dispatch_semaphore_t jobSemaphore;
 static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log data to N-1 ahead
 
 @implementation AILoggerPlugin
-@synthesize dirtyLogSet, indexingAllowed, loggingEnabled, logsToIndex, logsIndexed, canCloseIndex, canSaveDirtyLogSet, activeAppenders, logHTML, xhtmlDecoder, statusTranslation, isIndexing, indexIsFlushing;
+@synthesize dirtyLogSet, indexingAllowed, loggingEnabled, logsToIndex, logsIndexed, canCloseIndex, canSaveDirtyLogSet, activeAppenders, logHTML, xhtmlDecoder, statusTranslation, indexIsFlushing;
+
+- (BOOL)isIndexing
+{
+	return isIndexing;
+}
+
+/// An open viewer searches again whenever indexing ends, whichever path ended it, so its results cover every
+/// transcript indexed.
+- (void)setIsIndexing:(BOOL)value
+{
+	BOOL ended = (isIndexing && !value);
+	isIndexing = value;
+	if (ended) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[[AILogViewerWindowController existingWindowController] logIndexingProgressUpdate];
+		});
+	}
+}
 
 #pragma mark -
 #pragma mark Public Methods
@@ -272,6 +285,18 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 						ofObject:adium.preferenceController
 						  change:nil
 						 context:NULL];
+
+	// Expired logs go a little after launch, once a day after that, and whenever the setting changes.
+	[adium.preferenceController addObserver:self
+								 forKeyPath:PREF_KEYPATH_LOGGER_KEEP_DAYS
+									options:NSKeyValueObservingOptionNew
+									context:NULL];
+	[self performSelector:@selector(deleteExpiredLogs) withObject:nil afterDelay:30.0];
+	logRetentionTimer = [[NSTimer scheduledTimerWithTimeInterval:24 * 60 * 60
+														  target:self
+														selector:@selector(deleteExpiredLogs)
+														userInfo:nil
+														 repeats:YES] retain];
 	
 	//Toolbar item
 	NSToolbarItem	*toolbarItem;
@@ -290,10 +315,7 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 	//Init index searching
 	[self _initLogIndexing];
 	
-	[self _upgradeLogExtensions];
-	[self _upgradeLogPermissions];
 	
-	[self _reimportLogsToSpotlightIfNeeded];
 	
 	[[NSNotificationCenter defaultCenter] addObserver:self
 											 selector:@selector(showLogNotification:)
@@ -304,6 +326,27 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 											 selector:@selector(showLogViewerAndReindex:)
 												 name:AIShowLogViewerAndReindexNotification
 											   object:nil];
+
+	[[NSNotificationCenter defaultCenter] addObserver:self
+											 selector:@selector(transcriptsAdded:)
+												 name:FDTranscriptsAddedNotification
+											   object:nil];
+}
+
+- (void)transcriptsAdded:(NSNotification *)notification
+{
+	NSString *base = [[self class] logBasePath];
+	for (NSString *path in notification.object) {
+		[self markLogDirtyAtPath:[base stringByAppendingPathComponent:path]];
+	}
+	[self _saveDirtyLogSet];
+	AILogViewerWindowController *viewer = [AILogViewerWindowController existingWindowController];
+	// An open viewer knows only the accounts and chats it found when it opened; search results in
+	// any other folder would be dropped.
+	[viewer rebuildIndices];
+	if (self.indexingAllowed && viewer) {
+		[self _cleanDirtyLogs];
+	}
 }
 
 - (void)uninstallPlugin
@@ -313,6 +356,38 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 	dispatch_group_wait(closingIndexGroup, DISPATCH_TIME_FOREVER);
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
 	[adium.preferenceController removeObserver:self forKeyPath:PREF_KEYPATH_LOGGER_ENABLE];
+	[adium.preferenceController removeObserver:self forKeyPath:PREF_KEYPATH_LOGGER_KEEP_DAYS];
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(deleteExpiredLogs) object:nil];
+	[logRetentionTimer invalidate];
+	[logRetentionTimer release]; logRetentionTimer = nil;
+}
+
+/*!
+ * @brief Delete the logs older than the user chose to keep, and drop them from the search index.
+ *
+ * Logs still being written are left alone. Nothing happens when logs are kept forever.
+ */
+- (void)deleteExpiredLogs
+{
+	NSInteger days = [[adium.preferenceController preferenceForKey:KEY_LOGGER_KEEP_DAYS group:PREF_GROUP_LOGGING] integerValue];
+	if (days <= 0) return;
+
+	NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-(NSTimeInterval)days * 24 * 60 * 60];
+	NSString *logs = [[self class] logBasePath];
+	__block NSSet *openLogs = nil;
+	dispatch_sync(activeAppendersMutationQueue, ^{
+		openLogs = [[NSSet setWithArray:[[activeAppenders allValues] valueForKey:@"path"]] retain];
+	});
+
+	__block __typeof__(self) bself = self;
+	dispatch_group_async(loggerPluginGroup, ioQueue, blockWithAutoreleasePool(^{
+		NSSet *deleted = FDDeleteLogsOlderThan(logs, cutoff, openLogs);
+		[openLogs release];
+		if (deleted.count) {
+			AILogWithSignature(@"Deleted %lu logs older than %ld days", (unsigned long)deleted.count, (long)days);
+			[bself removePathsFromIndex:deleted];
+		}
+	}));
 }
 
 - (void)dealloc
@@ -389,25 +464,54 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 	return (files ? [files sortedArrayUsingFunction:&sortPaths context:cache] : nil);
 }
 
+/// Whether SearchKit can open the index at path; a damaged index cannot be opened.
+static BOOL FDLogIndexIsReadable(NSString *path)
+{
+	SKIndexRef index = SKIndexOpenWithURL((CFURLRef)[NSURL fileURLWithPath:path], (CFStringRef)@"Content", false);
+	if (!index) return NO;
+	CFRelease(index);
+	return YES;
+}
+
 //Log indexing
 - (void)prepareLogContentSearching
 {
 	__block __typeof__(self) bself = self;
+	// Indexing is pending from here on, so the viewer does not call a search complete before it has run.
+	self.isIndexing = YES;
 	dispatch_async(defaultDispatchQueue, ^{
 		/* Load the index and start indexing to make it current
 		 * If we're going to need to re-index all our logs from scratch, it will make
 		 * things faster if we start with a fresh log index as well.
+		 *
+		 * Every transcript is indexed again when there is no dirty set, or when the index is missing or
+		 * damaged: logContentIndex then creates an empty index and queues every transcript for it.
 		 */
-		BOOL reindex = ![[NSFileManager defaultManager] fileExistsAtPath:[bself _dirtyLogSetPath]];
+		NSString *indexPath = [bself _logIndexPath];
+		__block BOOL indexOpen = NO;
+		__block BOOL indexReadable = YES;
+		dispatch_sync(searchIndexQueue, ^{
+			indexOpen = (bself->logIndex != nil);
+			if (!indexOpen) {
+				indexReadable = [[NSFileManager defaultManager] fileExistsAtPath:indexPath] && FDLogIndexIsReadable(indexPath);
+			}
+		});
+		if (!indexReadable) AILogWithSignature(@"The transcript index at %@ is missing or damaged; indexing every transcript again", indexPath);
+		BOOL reindex = !indexReadable || ![[NSFileManager defaultManager] fileExistsAtPath:[bself _dirtyLogSetPath]];
 		
 		if(reindex)
 			[bself _resetLogIndex];
 		
 		if (!userTriggeredReindex) {
-			if (reindex)
+			if (reindex && indexOpen) {
 				[bself _dirtyAllLogs];
-			else
+			} else if (reindex) {
+				SKIndexRef index = [bself logContentIndex];
+				if (index) CFRelease(index);
+				else bself.isIndexing = NO;
+			} else {
 				[bself _cleanDirtyLogs];
+			}
 		}
 	});
 }
@@ -433,6 +537,8 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 	 */
 	[self _cancelClosingLogIndex];
 	__block __typeof__(self) bself = self;
+	// A new index is empty, whatever made it (no index yet, a damaged one, retention opening it at launch).
+	__block BOOL rebuilt = NO;
     dispatch_sync(searchIndexQueue, blockWithAutoreleasePool(^{
         if (!logIndex) {
 			SKIndexRef _index = nil;
@@ -478,6 +584,7 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 						[bself->dirtyLogSet removeAllObjects];
 					});
 					[bself _flushIndex:_index];
+					rebuilt = YES;
 				} else {
 					AILogWithSignature(@"AILoggerPlugin warning: SKIndexCreateWithURL(%@, %@, %lu, %@) returned NULL", logIndexURL, @"Content", (unsigned long)kSKIndexInverted, textAnalysisProperties);
 				}
@@ -486,6 +593,8 @@ static dispatch_semaphore_t logLoadingPrefetchSemaphore; //limit prefetching log
 		}
 		if (logIndex) CFRetain(logIndex);
     }));
+	// The new index is empty: index every transcript into it.
+	if (rebuilt) [self _dirtyAllLogs];
 	return logIndex;
 }
 
@@ -672,184 +781,17 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 	[self _loadDirtyLogSet];
 }
 
-- (void)_upgradeLogExtensions
-{
-	if (![[adium.preferenceController preferenceForKey:@"Log Extensions Updated" group:PREF_GROUP_LOGGING] boolValue]) {
-		/* This could all be a simple NSDirectoryEnumerator call on basePath, but we wouldn't be able to show progress,
-		 * and this could take a bit.
-		 */
-		
-		NSMutableSet	*pathsToContactFolders = [NSMutableSet set];
-		for (NSString *accountFolderName in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:[[self class] logBasePath] error:NULL]) {
-			NSString		*contactBasePath = [logBasePath stringByAppendingPathComponent:accountFolderName];
-			
-			for (NSString *contactFolderName in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:contactBasePath error:NULL]) {
-				[pathsToContactFolders addObject:[contactBasePath stringByAppendingPathComponent:contactFolderName]];
-			}
-		}
-		
-		NSUInteger		contactsToProcess = [pathsToContactFolders count];
-		NSUInteger		processed = 0;
-		
-		if (contactsToProcess) {
-			
-			AILogFileUpgradeWindowController *upgradeWindowController = [[AILogFileUpgradeWindowController alloc] initWithWindowNibName:@"LogFileUpgrade"];
-			[[upgradeWindowController window] makeKeyAndOrderFront:nil];
-			
-			for (NSString *pathToContactFolder in pathsToContactFolders) {
-				for (NSString *file in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:pathToContactFolder error:NULL]) {
-					if (([[file pathExtension] isEqualToString:@"html"]) ||
-						([[file pathExtension] isEqualToString:@"adiumLog"]) ||
-						(([[file pathExtension] isEqualToString:@"bak"]) && ([file hasSuffix:@".html.bak"] || 
-																			 [file hasSuffix:@".adiumLog.bak"]))) {
-						NSString *fullFile = [pathToContactFolder stringByAppendingPathComponent:file];
-						NSString *newFile = [[fullFile stringByDeletingPathExtension] stringByAppendingPathExtension:@"AdiumHTMLLog"];
-						
-						NSError *err;
-						[[NSFileManager defaultManager] moveItemAtPath:fullFile
-																toPath:newFile
-																 error:&err];
-						if (err)
-							AILogWithSignature(@"%@", [err localizedDescription]);
-					}
-				}
-				
-				processed++;
-				[upgradeWindowController setProgress:(processed*100.0)/contactsToProcess];
-			}
-			
-			[upgradeWindowController close];
-			[upgradeWindowController release];
-		}
-		
-		[adium.preferenceController setPreference:[NSNumber numberWithBool:YES]
-										   forKey:@"Log Extensions Updated"
-											group:PREF_GROUP_LOGGING];
-	}
-}
 
-- (void)_upgradeLogPermissions
-{
-	if ([[adium.preferenceController preferenceForKey:@"Log Permissions Updated" group:PREF_GROUP_LOGGING] boolValue])
-		return;
-	
-	/* This is based off of -upgradeLogExtensions. Refer to that. */
-	NSMutableSet	*pathsToContactFolders = [NSMutableSet set];
-	for (NSString *accountFolderName in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:[[self class] logBasePath] error:NULL]) {
-		//??? isn't this just going to be the same as accountFolderName?
-		NSString		*contactBasePath = [[[self class] logBasePath] stringByAppendingPathComponent:accountFolderName];
-		
-		// Set permissions to prohibit access from other users
-		[[NSFileManager defaultManager] setAttributes:
-		 [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedLong:0700UL]
-									 forKey:NSFilePosixPermissions]
-										 ofItemAtPath:contactBasePath
-												error:NULL];
-		
-		for (NSString *contactFolderName in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:contactBasePath error:NULL]) {
-			NSString	*contactFolderPath = [contactBasePath stringByAppendingPathComponent:contactFolderName];
-			
-			// Set permissions to prohibit access from other users
-			[[NSFileManager defaultManager] setAttributes:
-			 [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedLong:0700UL]
-										 forKey:NSFilePosixPermissions]
-											 ofItemAtPath:contactFolderPath
-													error:NULL];
-			
-			// We'll traverse the contact directories themselves next
-			[pathsToContactFolders addObject:contactFolderPath];
-		}
-	}
-	
-	NSUInteger		contactsToProcess = [pathsToContactFolders count];
-	NSUInteger		processed = 0;
-	
-	if (contactsToProcess) {		
-		AILogFileUpgradeWindowController *upgradeWindowController = [[AILogFileUpgradeWindowController alloc] initWithWindowNibName:@"LogFileUpgrade"];
-		[[upgradeWindowController window] makeKeyAndOrderFront:nil];
-		
-		for (NSString *pathToContactFolder in pathsToContactFolders) {			
-			for (NSString *file in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:pathToContactFolder error:NULL]) {
-				NSString	*fullFile = [pathToContactFolder stringByAppendingPathComponent:file];
-				BOOL		isDir;
-				
-				// Some chat logs are bundles
-				[[NSFileManager defaultManager] fileExistsAtPath:fullFile isDirectory:&isDir];
-				
-				if (!isDir) {
-					[[NSFileManager defaultManager] setAttributes:
-					 [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedLong:0600UL]
-												 forKey:NSFilePosixPermissions]
-													 ofItemAtPath:fullFile
-															error:NULL];
-					
-				} else {
-					[[NSFileManager defaultManager] setAttributes:
-					 [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedLong:0700UL]
-												 forKey:NSFilePosixPermissions] 
-													 ofItemAtPath:fullFile 
-															error:NULL];
-					
-					// We have to enumerate this directory, too, only not as deep					
-					for (NSString *contentFile in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:fullFile error:NULL]) {
-						[[NSFileManager defaultManager] setAttributes:
-						 [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedLong:0600UL]
-													 forKey:NSFilePosixPermissions]
-														 ofItemAtPath:contentFile
-																error:NULL];
-					}
-					
-				}
-				
-			}
-			
-			processed++;
-			[upgradeWindowController setProgress:(processed*100.0)/contactsToProcess];
-		}
-		
-		[upgradeWindowController close];
-		[upgradeWindowController release];
-	}
-	
-	[adium.preferenceController setPreference:[NSNumber numberWithBool:YES]
-									   forKey:@"Log Permissions Updated"
-										group:PREF_GROUP_LOGGING];
-}
-
-/*!
- * @brief Instruct spotlight to reimport logs
- *
- * Adium 1.0.2 and earlier had a bug which made spotlight import not work properly.
- * New logs are properly indexed, but previously created logs are not. On first launch of Adium 1.1,
- * Adium will tell Spotlight to reimport those old logs.
- *
- * We also reindex in Adium 1.3.3 to help capture logs in Mac OS X 10.5.6 which indexes logs in our default location.
- */
-- (void)_reimportLogsToSpotlightIfNeeded
-{
-	if (![[NSUserDefaults standardUserDefaults] boolForKey:@"Adium 1.3.3:Reimported Spotlight Logs"]) {
-		@try {
-			NSArray *arguments;
-			
-			arguments = [NSArray arrayWithObjects:
-						 @"-r",
-						 [[[[[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Contents"] stringByAppendingPathComponent:@"Library"]
-						   stringByAppendingPathComponent:@"Spotlight"] stringByAppendingPathComponent:[@"AdiumSpotlightImporter" stringByAppendingPathExtension:@"mdimporter"]],
-						 nil];
-			[NSTask launchedTaskWithLaunchPath:@"/usr/bin/mdimport"	arguments:arguments];
-		}
-		@catch (NSException *e) {
-			NSLog(@"Exception caught while reimporting Spotlight logs: %@", e);
-		}
-		
-		[[NSUserDefaults standardUserDefaults] setBool:YES
-												forKey:@"Adium 1.3.3:Reimported Spotlight Logs"];
-	}
-}
 
 #pragma mark KeyValueObserving
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
 {
+	// The preference controller hands observers to the group's container, so keyPath has no group.
+	if ([keyPath isEqualToString:KEY_LOGGER_KEEP_DAYS]) {
+		[self deleteExpiredLogs];
+		return;
+	}
+
 	BOOL	newLogValue;
 	self.logHTML = YES;
 	
@@ -1235,8 +1177,8 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 										XML_LOGGING_NAMESPACE,
 										chat.account.UID,
 										chat.account.service.serviceID,
-										[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
-										[[NSBundle mainBundle] objectForInfoDictionaryKey:@"AIBuildIdentifier"],
+										[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"",
+										[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"",
 										nil]];
 		
 		appender = [AIXMLAppender documentWithPath:fullPath rootElement:rootElement];
@@ -1348,6 +1290,7 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 - (void)_dirtyAllLogs
 {	
 	__block __typeof__(self) bself = self;
+	self.isIndexing = YES;
 	dispatch_sync(dirtyLogSetMutationQueue, ^{
 		[bself.dirtyLogSet removeAllObjects];
 	});
@@ -1388,6 +1331,9 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 		if (bself.indexingAllowed &&
 			[AILogViewerWindowController existingWindowController]) {
 			[bself _cleanDirtyLogs];
+		} else {
+			// Indexed the next time the viewer opens.
+			bself.isIndexing = NO;
 		}
 	}));
 }
@@ -1401,7 +1347,10 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 {
 	__block SInt64 _remainingLogs = 0;
 	//Do nothing if we're paused
-	if (!self.indexingAllowed) return;
+	if (!self.indexingAllowed) {
+		self.isIndexing = NO;
+		return;
+	}
 	
 	//Reset the cleaning progress
 	__block __typeof__(self) bself = self;
@@ -1425,6 +1374,7 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 	
 	if (!searchIndex) {
 		AILogWithSignature(@"*** Warning: Could not open searchIndex in -[%@ _cleanDirtyLogs]. That shouldn't happen!", self);
+		self.isIndexing = NO;
 		return;
 	}
 	
@@ -1479,12 +1429,12 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 							 *  3. On 10.3, this means that logs' markup is indexed in addition to their text, which is undesireable.
 							 */
 							
-                            NSData *documentData = CopyDataForURL(NULL, logURL);
+                            NSData *documentData = AILogCopyData(logURL);
 							
 							dispatch_semaphore_wait(jobSemaphore, DISPATCH_TIME_FOREVER);
                             
 							dispatch_group_async(logIndexingGroup, defaultDispatchQueue, blockWithAutoreleasePool(^{
-                                __block CFStringRef documentText = CopyTextContentForFileData(NULL, logURL, documentData);
+                                __block CFStringRef documentText = (CFStringRef)AILogCopyTextContent(documentData);
 								
 								[documentData release];
 								
@@ -1607,7 +1557,6 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 #pragma mark Log Indexing Internals
 - (void)_didCleanDirtyLogs
 {
-	NSLog(@"_didCleanDirtyLogs");
 	__block __typeof__(self) bself = self;
 	dispatch_sync(dirtyLogSetMutationQueue, ^{
 		OSAtomicCompareAndSwap64Barrier(bself->logsToIndex, [bself->dirtyLogSet count], (int64_t *)&(bself->logsToIndex));
@@ -1627,9 +1576,6 @@ NSComparisonResult sortPaths(NSString *path1, NSString *path2, void *context)
 		}
 	}
 	self.isIndexing = NO;
-	dispatch_async(dispatch_get_main_queue(), ^{
-		[[AILogViewerWindowController existingWindowController] logIndexingProgressUpdate];
-	});
 }
 
 - (void)_saveDirtyLogSet

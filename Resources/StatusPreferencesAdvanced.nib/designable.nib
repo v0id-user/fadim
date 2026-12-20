@@ -797,7 +797,7 @@
 						<object class="NSButtonCell" key="NSCell" id="962163652">
 							<int key="NSCellFlags">67239424</int>
 							<int key="NSCellFlags2">131072</int>
-							<string key="NSContents">Hide the status window when Adium is not active</string>
+							<string key="NSContents">Hide the status window when Fadim is not active</string>
 							<reference key="NSSupport" ref="26"/>
 							<reference key="NSControlView" ref="690695881"/>
 							<int key="NSButtonFlags">1211912703</int>

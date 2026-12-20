@@ -22,7 +22,6 @@
 	IBOutlet	NSButton		*checkBox_confirmBeforeQuitting;
 	IBOutlet	NSMatrix		*matrix_quitConfirmType;
 
-	IBOutlet	NSButton		*checkBox_quitConfirmFT;
 	IBOutlet	NSButton		*checkBox_quitConfirmUnread;
 	IBOutlet	NSButton		*checkBox_quitConfirmOpenChats;
 	

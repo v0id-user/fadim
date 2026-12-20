@@ -88,6 +88,7 @@ typedef enum {
 
 	NSTimer				*refreshResultsTimer;
 	NSInteger			searchIDToReattemptWhenComplete;
+	BOOL				searchStartedWhileIndexing;
 
 	NSMutableSet		*contactIDsToFilter;
 

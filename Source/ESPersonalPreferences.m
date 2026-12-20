@@ -228,7 +228,7 @@
 
 - (NSString *)fileNameForImageInImagePicker:(AIImageViewWithImagePicker *)picker
 {
-	return AILocalizedString(@"Adium Icon", nil);
+	return AILocalizedString(@"Fadim Icon", nil);
 }
 
 - (void)configureImageView

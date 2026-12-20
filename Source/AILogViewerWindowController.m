@@ -560,6 +560,7 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 {
     NSMutableString     *progress = nil;
     BOOL				indexing = plugin.isIndexing;
+	BOOL				pending = (searching || indexing || searchStartedWhileIndexing);
 
     //We always convey the number of logs being displayed
     [resultsLock lock];
@@ -588,7 +589,7 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 			progress = [NSMutableString string];
 		}
 
-		if (searching || indexing) {
+		if (pending) {
 			[progress appendString:[NSString stringWithFormat:AILocalizedString(@"Searching for '%@'",nil),activeSearchString]];
 		} else {
 			[progress appendString:[NSString stringWithFormat:AILocalizedString(@"Search for '%@' complete.",nil),activeSearchString]];
@@ -610,12 +611,12 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 		}
     }
 	
-	if (progress && (searching || indexing || !(activeSearchString && [activeSearchString length]))) {
+	if (progress && (pending || !(activeSearchString && [activeSearchString length]))) {
 		[progress appendString:[NSString ellipsis]];
 	}
 
     //Enable/disable the searching animation
-    if (searching || indexing) {
+    if (pending) {
 		[progressIndicator startAnimation:nil];
     } else {
 		[progressIndicator stopAnimation:nil];
@@ -638,9 +639,10 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 				//We're already searching; reattempt when done
 				searchIDToReattemptWhenComplete = activeSearchID;
 			} else {
-				//We're not searching - restart the search immediately every 10 updates to utilize the newly indexed logs
+				//We're not searching - restart the search immediately every 10 updates to utilize the newly indexed logs,
+				//and once indexing is over, so the results cover every transcript.
 				indexingUpdatesReceivedWhileSearching++;
-				if ((indexingUpdatesReceivedWhileSearching % 10) == 0)
+				if ((indexingUpdatesReceivedWhileSearching % 10) == 0 || !plugin.isIndexing)
 					[self startSearchingClearingCurrentResults:NO];
 			}
 		}
@@ -690,6 +692,15 @@ static AILogViewerWindowController *__sharedLogViewer = nil;
 
     //Update status
     [self updateProgressDisplay];
+}
+
+/// A search thread ended. Only the current search may end the searching state: one cancelled for a newer
+/// search would otherwise show that search complete, with none of its results yet.
+- (void)searchFinished:(NSNumber *)searchID
+{
+	if (searchID.integerValue != activeSearchID) return;
+	searching = NO;
+	[self searchComplete];
 }
 
 - (void)searchComplete
@@ -1244,6 +1255,9 @@ NSInteger compareRectLocation(id obj1, id obj2, void *context)
 
 	searching = YES;
 	indexingUpdatesReceivedWhileSearching = 0;
+	//A content search that starts while transcripts are being indexed misses the ones not indexed yet. The viewer
+	//searches again when indexing ends, and only that search is shown as complete.
+	searchStartedWhileIndexing = (searchMode == LOG_SEARCH_CONTENT && [activeSearchString length] && plugin.isIndexing);
     searchDict = [NSDictionary dictionaryWithObjectsAndKeys:
 		[NSNumber numberWithInteger:activeSearchID], @"ID",
 		[NSNumber numberWithInteger:searchMode], @"Mode",
@@ -1263,18 +1277,16 @@ NSInteger compareRectLocation(id obj1, id obj2, void *context)
 //Abort any active searches
 - (void)stopSearching
 {
+	//Increase the active search ID under the lock, so a search thread that takes it next sees it is stale.
 	[currentSearchLock lock];
 	if (currentSearch) {
 		SKSearchCancel(currentSearch);
 		CFRelease(currentSearch); currentSearch = nil;
 	}
+	activeSearchID++;
 	[currentSearchLock unlock];
 	
 	[refreshResultsTimer invalidate]; [refreshResultsTimer release]; refreshResultsTimer = nil;
-
-	//Increase the active search ID so any existing searches stop, and then
-	//wait for any active searches to finish and release the lock
-	activeSearchID++;
 }
 
 //Set the active search mode (Does not invoke a search)
@@ -1569,12 +1581,6 @@ NSArray *pathComponentsForDocument(SKDocumentRef inDocument)
 		return;
 	}
 	
-	[currentSearchLock lock];
-	if (currentSearch) {
-		SKSearchCancel(currentSearch);
-		CFRelease(currentSearch); currentSearch = NULL;
-	}
-	
 	NSMutableString *wildcardedSearchString = [NSMutableString string];
 	for (NSString *searchComponent in [searchString componentsSeparatedByString:@" "]) {
 		if ([searchComponent rangeOfString:@"*"].location == NSNotFound) {
@@ -1584,18 +1590,31 @@ NSArray *pathComponentsForDocument(SKDocumentRef inDocument)
 			[wildcardedSearchString appendFormat:@"%@ ", searchComponent];
 	}
 	
-	thisSearch = SKSearchCreate(logSearchIndex,
-								(CFStringRef)wildcardedSearchString,
-								kSKSearchOptionDefault);
-	currentSearch = (thisSearch ? (SKSearchRef)CFRetain(thisSearch) : NULL);
-	[currentSearchLock unlock];
-	
+	//A search sees the index as it was last flushed, so flush before creating it.
 	AILogWithSignature(@"Calling flush");
 	SKIndexFlush(logSearchIndex);
 	AILogWithSignature(@"Done flushing. Now we can search.");
 	
-	//Retrieve matches as long as more are pending
-    while (more && currentSearch) {
+	//Each keystroke starts a search on a thread of its own, so an older search can still be running here.
+	//Only the newest creates a SearchKit search: an older one arriving late would cancel it. currentSearch
+	//is that newest search, for stopSearching to cancel; this thread uses its own.
+	[currentSearchLock lock];
+	if (searchID == activeSearchID) {
+		if (currentSearch) {
+			SKSearchCancel(currentSearch);
+			CFRelease(currentSearch); currentSearch = NULL;
+		}
+		thisSearch = SKSearchCreate(logSearchIndex,
+									(CFStringRef)wildcardedSearchString,
+									kSKSearchOptionDefault);
+		currentSearch = (thisSearch ? (SKSearchRef)CFRetain(thisSearch) : NULL);
+	} else {
+		thisSearch = NULL;
+	}
+	[currentSearchLock unlock];
+	
+	//Retrieve matches as long as more are pending and no newer search has started
+    while (more && thisSearch && (searchID == activeSearchID)) {
 #define BATCH_NUMBER 100
         SKDocumentID	foundDocIDs[BATCH_NUMBER];
         float			foundScores[BATCH_NUMBER];
@@ -1709,9 +1728,9 @@ NSArray *pathComponentsForDocument(SKDocumentRef inDocument)
 		}
     }
 	
-	//Ensure current search isn't released in two places simultaneously
+	//Release currentSearch only if it is still this thread's: a newer search's would end it with no results.
 	[currentSearchLock lock];
-	if (currentSearch) {
+	if (currentSearch && currentSearch == thisSearch) {
 		CFRelease(currentSearch);
 		currentSearch = NULL;
 	}
@@ -1754,9 +1773,8 @@ NSArray *pathComponentsForDocument(SKDocumentRef inDocument)
 						mode:mode];
 		}
 		
-		//Refresh
-		searching = NO;
-		[self performSelectorOnMainThread:@selector(searchComplete) withObject:nil waitUntilDone:NO];
+		//Refresh, on the main thread, where a newer search may already have started.
+		[self performSelectorOnMainThread:@selector(searchFinished:) withObject:[NSNumber numberWithInteger:searchID] waitUntilDone:NO];
 		AILogWithSignature(@"Search ID %li): finished", (long)searchID);
     }
 	

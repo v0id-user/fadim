@@ -16,7 +16,7 @@
 
 #import <Adium/AIListObject.h>
 
-@class AIListContact, AIChat, AIContentObject, ESFileTransfer, AIStatus, AIContentMessage, AIContentNotification, AIContentTyping;
+@class AIListContact, AIChat, AIContentObject, AIStatus, AIContentMessage, AIContentNotification, AIContentTyping;
 
 #define GROUP_ACCOUNT_STATUS   @"Account Status"
 
@@ -83,24 +83,6 @@ typedef enum {
 	AIAccountGroupDeletionShouldRemoveContacts = 0,
 	AIAccountGroupDeletionShouldIgnoreContacts
 } AIAccountGroupDeletionResponse;
-
-//Support for file transfer
-@protocol AIAccount_Files
-	//can the account send entire folders on its own?
-	- (BOOL)canSendFolders;
-
-    //Instructs the account to accept a file transfer request
-    - (void)acceptFileTransferRequest:(ESFileTransfer *)fileTransfer;
-
-    //Instructs the account to reject a file receive request
-    - (void)rejectFileReceiveRequest:(ESFileTransfer *)fileTransfer;
-
-    //Instructs the account to initiate sending of a file
-	- (void)beginSendOfFileTransfer:(ESFileTransfer *)fileTransfer;
-
-	//Instructs the account to cancel a filet ransfer in progress
-	- (void)cancelFileTransfer:(ESFileTransfer *)fileTransfer;
-@end
 
 /*!
  * @protocol AIAccount_Privacy
@@ -218,7 +200,6 @@ typedef enum {
 - (BOOL) canSendOfflineMessageToContact:(AIListContact *)inContact;
 - (BOOL) maySendMessageToInvisibleContact:(AIListContact *)inContact;
 @property (readonly, nonatomic) BOOL sendOfflineMessagesWithoutPrompting;
-@property (readonly, nonatomic) BOOL accountDisplaysFileTransferMessages;
 @property (readonly, nonatomic) BOOL managesOwnContactIconCache;
 //Temporary Accounts
 @property (readwrite, nonatomic) BOOL isTemporary;
@@ -277,7 +258,6 @@ typedef enum {
 
 //Secure messaging
 - (BOOL)allowSecureMessagingTogglingForChat:(AIChat *)inChat;
-@property (readonly, nonatomic) NSString *aboutEncryption;
 - (void)requestSecureMessaging:(BOOL)inSecureMessaging
 						inChat:(AIChat *)inChat;
 - (void)promptToVerifyEncryptionIdentityInChat:(AIChat *)inChat;

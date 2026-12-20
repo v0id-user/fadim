@@ -62,7 +62,7 @@
 	[self initializeServiceInformationForSchemes:servicesList];
 	
 	[button_setDefault setLocalizedString:AILocalizedString(@"Set Default for All", nil)];
-	[checkBox_enforceDefault setLocalizedString:AILocalizedString(@"Always set Adium as the default", nil)];
+	[checkBox_enforceDefault setLocalizedString:AILocalizedString(@"Always make Fadim the default", nil)];
 	
 	[checkBox_enforceDefault setState:[[adium.preferenceController preferenceForKey:PREF_KEY_ENFORCE_DEFAULT
 																			  group:GROUP_URL_HANDLING] boolValue]];
@@ -204,8 +204,8 @@
 	
 	if (!longServiceName) {
 		AIService *service = [adium.accountController firstServiceWithServiceID:[plugin serviceIDForScheme:scheme]];
-		longServiceName = [service longDescription];
-		[servicesInformation setObject:(longServiceName ?: @"(unknown)") forKey:@"name"];
+		longServiceName = [NSString stringWithFormat:@"%@ (%@://)", ([service longDescription] ?: @"IRC"), scheme];
+		[servicesInformation setObject:longServiceName forKey:@"name"];
 	}
 	
 	return longServiceName;
