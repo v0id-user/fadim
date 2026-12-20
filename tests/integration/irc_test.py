@@ -842,6 +842,7 @@ def scenario_channel(ctx) -> list[str]:
         "deactivate",
         "signal in-background",
         "wait-text #fadim 20 are you there?",
+        "expect-events Content_GroupChatMention 1",
         "expect-notification 10 fadimuser: are you there?",
         "expect-no-notification hello from peer",
         "irc-type #fadim hello from fadim",
@@ -910,6 +911,18 @@ def scenario_channel(ctx) -> list[str]:
         "expect-not-at-bottom #fadim",
         # AppleScript's make, told to an account: the account itself makes the contact.
         'applescript tell application id "$app" to tell account 1 to return name of (make new contact with properties {name:"scripted"})',
+        # Both mentions must fire the event. Only the one in the tab the user is reading stays quiet.
+        "activate #fadim",
+        "simulate-foreground",
+        "signal reading-channel",
+        "wait-text #fadim 20 fadimnew: reading here",
+        "expect-events Content_GroupChatMention 2",
+        "activate peer",
+        "signal reading-private",
+        "wait-text #fadim 20 fadimnew: other tab",
+        "expect-events Content_GroupChatMention 3",
+        "expect-notification 10 fadimnew: other tab",
+        "expect-no-notification fadimnew: reading here",
         "events",
         "irc-disconnect",
         "wait-offline 10",
@@ -950,6 +963,10 @@ def scenario_channel(ctx) -> list[str]:
         peer.expect(lambda l: l.startswith(":fadimuser!") and "TOPIC #fadim :Topic from Fadim" in l, "topic from Fadim")
         peer.expect(lambda l: l.startswith(":fadimuser!") and " NICK " in l and "fadimnew" in l, "nick change")
         peer.send("PRIVMSG #fadim :after the nick change")
+        ctx.wait_signal("reading-channel", 60)
+        peer.send("PRIVMSG #fadim :fadimnew: reading here")
+        ctx.wait_signal("reading-private", 30)
+        peer.send("PRIVMSG #fadim :fadimnew: other tab")
     except Failure as error:
         failures.append(str(error))
     status, output = app.finish()

@@ -46,7 +46,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
 - Fadim's own application and dock icon, in the classic glossy style
 - Filter and event AppleScripts run in `osascript`, outside the app
 - Builds with `make` and the Command Line Tools, native on Apple silicon
-- Unit and integration tests
+- Unit and integration tests, including a check that mentions stay quiet
+  in the chat you are reading and still notify from another tab
 
 ## Changed
 

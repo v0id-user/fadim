@@ -64,6 +64,12 @@
 	return NO;
 }
 
+// The test probe can simulate activation here without changing focus for other apps.
+- (BOOL)applicationIsActive
+{
+	return NSApp.isActive;
+}
+
 - (BOOL)performActionID:(NSString *)actionID forListObject:(AIListObject *)listObject withDetails:(NSDictionary *)details triggeringEventID:(NSString *)eventID userInfo:(id)userInfo
 {
 	if (adium.statusController.activeStatusState.silencesGrowl) return NO;
@@ -71,7 +77,7 @@
 	AIChat *chat = [userInfo isKindOfClass:[NSDictionary class]] ? [userInfo objectForKey:@"AIChat"] : nil;
 	AIContentObject *content = [userInfo isKindOfClass:[NSDictionary class]] ? [userInfo objectForKey:@"AIContentObject"] : nil;
 	// The user is already reading this chat.
-	if (chat && [NSApp isActive] && chat == adium.interfaceController.activeChat) return NO;
+	if (chat && [self applicationIsActive] && chat == adium.interfaceController.activeChat) return NO;
 
 	UNMutableNotificationContent *notification = [[[UNMutableNotificationContent alloc] init] autorelease];
 	if ([adium.contactAlertsController isMessageEvent:eventID] && [content isKindOfClass:[AIContentMessage class]]) {

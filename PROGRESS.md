@@ -27,10 +27,7 @@ Open work:
 
 1. Sleep, wake and network changes are simulated in tests (`reconnect`); a real
    sleep, Wi-Fi or VPN change has not been tested.
-2. A mention in the chat in front while Fadim is the active app raises no
-   notification, as in Adium. No test covers that case: macOS does not reliably
-   let a test bring the test copy to the front.
-3. Steady traffic costs about a tenth of a core at eight lines a second, mostly
+2. Steady traffic costs about a tenth of a core at eight lines a second, mostly
    WebKit applying each drawn update; see docs/performance.md.
 
 ## Requirements
@@ -81,7 +78,7 @@ Open work:
 | Modes and ops | Done | `channel` (`+o`); unit `tracksMembersModesNicksAndQuits` |
 | Nick changes and collisions | Done | `channel` (`/nick`); unit `nickCollisionDuringRegistrationTriesAnotherNick` |
 | Nick completion | Done | `features`: Tab after "compl" puts in "completeme: " at once; the completion list opens only when several nicks match (commit 1f0d5dc) |
-| Highlights | Done | `channel`: with Fadim in the background, a message with your nick raises a notification, one without does not |
+| Highlights | Done | `channel` checks that mentions notify in the background and ordinary messages stay quiet. With app activation simulated, a mention in the active chat stays quiet and one in another tab notifies. Real macOS activation is untested. |
 | Away | Done, untested | AWAY sent once on connect (commit 9a4436a); `away-notify` requested |
 | WHOIS | Done | unit `whoisRepliesAreCollected` |
 | WHO | Done | `features` types `/who` and the reply shows; unit `whoRepliesReachTheUserAndUpdateMembers` |
