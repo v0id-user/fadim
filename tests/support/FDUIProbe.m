@@ -307,7 +307,9 @@ static void FDCheckMenu(NSMenu *menu, NSString *path, NSMutableArray<NSString *>
 			[seen addObject:key];
 		}
 		if (item.submenu) {
-			FDCheckMenu(item.submenu, itemPath, problems);
+			// macOS fills the Services menu itself, at times with a disabled "No Services Apply" placeholder
+			// whose private action no class implements.
+			if (item.submenu != NSApp.servicesMenu) FDCheckMenu(item.submenu, itemPath, problems);
 		} else if (item.action) {
 			BOOL acts = item.target ? [item.target respondsToSelector:item.action] : FDAnyClassImplements(item.action);
 			if (!acts) [problems addObject:[NSString stringWithFormat:@"nothing implements %@: %@", NSStringFromSelector(item.action), itemPath]];

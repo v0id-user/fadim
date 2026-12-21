@@ -10,6 +10,9 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
   pane
 - The System Statistics scripts that read Adium's version and build, and the
   status message script, which used a scripting code no dictionary defines
+- The browser link toolbar button. Its script took control of System Events,
+  asked macOS where long-gone browsers such as Shiira and Camino were, and
+  opened Adium to show its chooser. Paste the link instead.
 - The Sparkle updater and its preferences, Growl, the help book, the Xtras web
   downloader and the `.AdiumPlugin` loader
 - Contact authorization requests (IRC has none)
