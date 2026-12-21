@@ -29,6 +29,9 @@ Open work:
    sleep, Wi-Fi or VPN change has not been tested.
 2. Steady traffic costs about a tenth of a core at eight lines a second, mostly
    WebKit applying each drawn update; see docs/performance.md.
+3. Chats you are not looking at do not show that they hold messages you have not
+   seen. Seen on build 142: with ChanServ's tab in front, the ##chat tab behind it
+   gave no sign of new messages. Cause unchecked; no test covers it.
 
 ## Requirements
 
