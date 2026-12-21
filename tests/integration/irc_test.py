@@ -1927,8 +1927,10 @@ LATENCY_PAGE = ("(function(){window.__fdLat={};new MutationObserver(function(ms)
 # Scrolls the view from the newest line up, 40 points a frame for up to 4 s, and records how long
 # each frame took. A page that cannot be seen (a locked screen, a covered window) gets no frames,
 # so it says so instead.
+# A page that is hidden gets no animation frames, so one hidden part way through stops the measurement.
 SCROLL_PAGE = ("(function(){var s=window.__fdScroll={frames:[],done:false};"
                "if(document.hidden){s.hidden=true;s.done=true;return 'hidden';}"
+               "document.addEventListener('visibilitychange',function(){if(document.hidden){s.hidden=true;s.done=true;}});"
                "window.scrollTo(0,document.body.scrollHeight);"
                "var start=0,last=0;function step(now){s.frames.push(now-last);last=now;window.scrollBy(0,-40);"
                "if(now-start<4000&&window.scrollY>0)requestAnimationFrame(step);else s.done=true;}"
@@ -1997,7 +1999,7 @@ def scenario_load(ctx) -> list[str]:
         "window-state #scroll",
         f"js #scroll {SCROLL_PAGE}",
         "wait-js #scroll 60 window.__fdScroll.done",
-        "js #scroll JSON.stringify(window.__fdScroll.frames)",
+        "js #scroll JSON.stringify(window.__fdScroll.hidden ? null : window.__fdScroll.frames)",
         "lower #scroll",
         "stats end",
         "irc-disconnect",
@@ -2056,7 +2058,9 @@ def scenario_load(ctx) -> list[str]:
         print(f"  load: one line from the socket to the page, ms: {spread(added)}; to the next frame drawn: "
               + (spread(painted) if seen_windows.get("#lat") else "not measured, the window was covered"))
     frames = probe_values(output, "js #scroll")
-    if frames and frames[-1].startswith("[") and not seen_windows.get("#scroll"):
+    if frames and frames[-1] == "null":
+        print("  load: scrolling not measured: the window was hidden part way through")
+    elif frames and frames[-1].startswith("[") and not seen_windows.get("#scroll"):
         print("  load: scrolling not measured: the window was covered")
     elif frames and frames[-1].startswith("["):
         times = json.loads(frames[-1])[1:]
