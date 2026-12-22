@@ -648,7 +648,15 @@ static void FDUseMessageViewURLsForImages(NSMutableString *html)
 - (NSString *)scriptForScrollingAfterAddingMultipleContentObjects
 {
 	if ((styleVersion >= 3) || !usingCustomTemplateHTML) {
-		return @"if (this.AI_viewScrolledOnLoad != undefined) {alignChat(nearBottom());} else {this.AI_viewScrolledOnLoad = true; alignChat(true);}";
+		/* The built-in template inserts what it was just given a moment later, once no more has come. Unless a message
+		 * asked for a scroll itself it would then not follow it: a batch that ends with a topic has none that did.
+		 */
+		return @"(function () {"
+				"var follow = (window.AI_viewScrolledOnLoad == undefined) || nearBottom();"
+				"window.AI_viewScrolledOnLoad = true;"
+				"if (follow && window.coalescedHTML && coalescedHTML.isCoalescing) coalescedHTML.shouldScroll = true;"
+				"alignChat(follow);"
+				"})();";
 	}
 
 	return nil;

@@ -2276,7 +2276,9 @@ def scenario_styles(ctx) -> list[str]:
     """Every bundled message style draws a channel, its header and topic, and messages both ways,
     with its own stylesheet, in a message view that fills its tab and shows the newest line; a
     snapshot of each is kept for review. Then the window is made larger: the tab in front and a tab
-    that was behind it both fill the window and show their newest line."""
+    that was behind it both fill the window and show their newest line. Last, channels joined in
+    Renkoo show their newest line although the topic can come last in what is drawn at once; it did
+    in about a third of joins, so several are tried."""
     ergo = ctx.ergo()
     peer = ctx.peer("peer", ergo.port)
     channels = [f"#style{i}" for i in range(len(STYLES))]
@@ -2284,6 +2286,12 @@ def scenario_styles(ctx) -> list[str]:
         peer.send(f"JOIN {channel}")
         peer.expect(lambda l, c=channel: f" 366 peer {c} " in l, f"{channel} created")
         peer.send(f"TOPIC {channel} :Topic of {style}")
+        peer.expect(lambda l, c=channel: f" TOPIC {c} " in l, f"{channel} topic set")
+    joins = [f"#join{i}" for i in range(8)]
+    for channel in joins:
+        peer.send(f"JOIN {channel}")
+        peer.expect(lambda l, c=channel: f" 366 peer {c} " in l, f"{channel} created")
+        peer.send(f"TOPIC {channel} :Topic of {channel}")
         peer.expect(lambda l, c=channel: f" TOPIC {c} " in l, f"{channel} topic set")
 
     steps = [
@@ -2318,8 +2326,21 @@ def scenario_styles(ctx) -> list[str]:
         f"expect-view-fills {channels[0]}",
         f"wait-js {channels[0]} 10 {LAST_MESSAGE_SHOWN_JS}",
         "snapshot styles-resized",
-        "irc-disconnect", "wait-offline 10",
+        f"resize-window {channels[0]} 400 319",
+        "app-pref WebKit Message Display | Message Style=im.adium.Renkoo.style",
     ]
+    for channel in joins:
+        steps += [
+            f"irc-join {channel}",
+            f"wait-participant {channel} 20 peer",
+            f"wait-text {channel} 20 last line in {channel}",
+            f"irc-type {channel} a reply in {channel}",
+            f"wait-text {channel} 20 a reply in {channel}",
+            "wait 0.5",
+            f"select {channel}",
+            f"wait-js {channel} 3 {LAST_MESSAGE_SHOWN_JS}",
+        ]
+    steps += ["irc-disconnect", "wait-offline 10"]
     app = ctx.app(probe_script(*steps), limit=240)
 
     failures: list[str] = []
@@ -2329,6 +2350,11 @@ def scenario_styles(ctx) -> list[str]:
             peer.send(f"PRIVMSG {channel} :hello, this is {style}")
             peer.send(f"PRIVMSG {channel} :\x01ACTION waves in {style}\x01")
             peer.send(f"PRIVMSG {channel} :last line in {style}")
+        for channel in joins:
+            peer.expect(lambda l, c=channel: l.startswith(":fadimuser!") and l.endswith(f"JOIN {c}"), f"Fadim joining {channel}")
+            peer.send(f"PRIVMSG {channel} :hello, this is {channel}")
+            peer.send(f"PRIVMSG {channel} :\x01ACTION waves in {channel}\x01")
+            peer.send(f"PRIVMSG {channel} :last line in {channel}")
     except Failure as error:
         failures.append(str(error))
     status, output = app.finish()
