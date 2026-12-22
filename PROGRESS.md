@@ -17,8 +17,8 @@ tests/README.md); unit test names to `tests/unit/`.
 
 ```bash
 make                       # build/Debug/Fadim.app
-make unit-test             # 80 tests
-make irc-test              # 21 scenarios; needs ergo, soju and ZNC (tests/README.md)
+make unit-test             # 81 tests
+make irc-test              # 19 scenarios; needs ergo, soju and ZNC (tests/README.md)
 make release               # build/Release/Fadim.app, universal
 make CONFIG=Release irc-test
 ```
@@ -54,7 +54,7 @@ Open work:
 | --- | --- | --- |
 | Every non-IRC service removed with its code, UI and resources | Done | commit 3856de7 deleted 795,494 lines, libpurple and GLib included |
 | libpurple evaluated | Done | replaced by a native engine; docs/decisions.md |
-| DCC, file transfers, OTR | Left out | DCC offers are reported and ignored (`dccOffersAreRefused`); file transfers removed in commit 7ab9f41, and `channel` checks no menu offers to send a file; reasons in docs/decisions.md |
+| DCC, file transfers, OTR | Left out | DCC offers are reported and ignored (`dccOffersAreRefused`); file transfers removed in commit 7ab9f41; reasons in docs/decisions.md |
 | Plugin loader, Xtras downloader, updater, help book removed | Done | commits db927e7, 3d2a412 |
 
 ### Look and feel
@@ -63,8 +63,8 @@ Open work:
 | --- | --- | --- |
 | Adium's windows, toolbar, tabs, member list, styles, sounds, emoticons kept | Done | the snapshots each integration run saves (`<out>/<scenario>/*.png`) |
 | No flattening or monochrome redesign in dark mode | Done | `NSRequiresAquaSystemAppearance`; snapshots taken in dark mode show the light Aqua windows |
-| Fadim's name in menus and the About box | Done | `channel` checks the menus; About box snapshot |
-| No menu item shown twice, none that can never work | Done | `channel` runs `check-menus` once connected: no menu shows two items that look and act the same, and every item's action is implemented. The Edit menu's apparent extra Start Dictation and Emoji & Symbols were AppKit's hidden shortcut items; `save-menus` marks them (commit 3ae3e26). Status no longer offers Invisible (commit f9f45f6) |
+| Fadim's name in menus and the About box | Done | `channel` checks the menus; `icon` opens the About box and saves a snapshot |
+| No menu item shown twice, none that can never work | Done | `channel` runs `check-menus` once connected: no menu shows two items that look and act the same, and every item but a heading has an action that is implemented. The Edit menu's apparent extra Start Dictation and Emoji & Symbols were AppKit's hidden shortcut items; `save-menus` marks them (commit 3ae3e26). Status no longer offers Invisible (commit f9f45f6) |
 | Fadim's name in every window and translation | Done | commit 772b257 renamed it in all nibs and strings files; `plutil -lint` passes on all 120 strings files |
 | Get Info window | Done | `channel` opens it and checks it shows the contact's fields |
 | AppleScript | Done | `channel`: `%_uptime` is replaced in a sent message, and `make new contact` told to an account makes the contact |
@@ -104,16 +104,16 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 
 | Capability | Status | Evidence |
 | --- | --- | --- |
-| CAP negotiation, cap-notify, fallback | Done | unit `registersWithCapabilitiesAndEndsNegotiation`, `serverThatRejectsCAPIsRegisteredWithoutWaiting`, `refusedCapabilitiesEndNegotiation`; `services` runs against a server without CAP and one that refuses every capability |
-| SASL PLAIN | Done | `sasl`, `reconnect`, `znc`; unit tests for failure and no fallback |
+| CAP negotiation, cap-notify, fallback | Done | unit `registersWithCapabilitiesAndEndsNegotiation`, `serverThatRejectsCAPIsRegisteredWithoutWaiting`, `refusedCapabilitiesEndNegotiation`; `services` runs against a server without CAP |
+| SASL PLAIN | Done | `reconnect` confirms the login with WHOIS on the first connect and after every reconnect; `features`, `znc`, `soju`; unit tests for failure and no fallback |
 | SASL EXTERNAL | Done | `certfp`: certificate chosen in the account editor, kept across a relaunch, no connection without it |
 | STS | Done | `sts`; unit `FDIRCSTSTests` |
-| message-tags, server-time, batch, msgid | Done | `bouncer`, `soju`, `znc`; unit `historyBatchIsMarkedAndDeduplicated` |
+| message-tags, server-time, batch, msgid | Done | `soju`, `znc`; unit `historyBatchIsMarkedAndDeduplicated` |
 | account-tag, account-notify, extended-join, away-notify, chghost, setname | Done | requested and parsed; unit `tracksMembersModesNicksAndQuits` covers joins and quits |
 | multi-prefix, userhost-in-names | Done | requested; `channel` checks the op flag after `+o` |
 | echo-message | Done | unit `echoOfOwnMessageIsDroppedButOtherClientsShow` |
 | MONITOR | Done | `features`: a contact added as Add Contact does is watched, and still after a reconnect; unit `savedContactsAreWatchedOnceTheServerSaysItHasMonitor` |
-| chathistory | Done | `bouncer`, `soju` (several pages, an interrupted fetch); unit `missedHistoryIsFetchedPageByPageUntilAPageComesBackShort` |
+| chathistory | Done | `soju` (several pages, an interrupted fetch); unit `missedHistoryIsFetchedPageByPageUntilAPageComesBackShort` |
 | read markers | Done | `soju`: both ways with another client; unit `readMarkerAndTypingEvents` |
 | replies, typing | Done | client tags; unit `readMarkerAndTypingEvents` covers typing |
 | multiline | Done | unit `multilineBatchBecomesOneMessage`, `sendingMultipleLinesUsesBatchWithMultiline` |
@@ -122,9 +122,9 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 
 | Requirement | Status | Evidence |
 | --- | --- | --- |
-| soju playback with timestamps, order and no duplicates | Done | `bouncer`, `soju` |
+| soju playback in order, with no duplicates | Done | `soju` |
 | ZNC playback | Done | `znc`: real ZNC 1.10.3, two networks, every attach replays the buffer; each line once, in order, at its time |
-| No notifications during playback; live mentions still notify | Done | `bouncer`, `soju`, `znc` |
+| No notifications during playback; live mentions still notify | Done | `soju`, `znc` |
 | Several clients of one user | Done | `soju` (read markers), `znc` (another client's line shows as Fadim's own) |
 | Interrupted playback | Done | `soju` and `znc` cut the connection part way through and check the rest arrives once |
 
@@ -135,7 +135,7 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 | Follows new messages at the bottom; never scrolls while you read | Done | commit d8d7f51; `busy`; `recovery` checks a channel that got lines in the background shows the newest when the reader comes back, in every style (Renkoo fixed in commit 7e9171a) |
 | Bursts, ordering, grouping | Done | `busy` (paced: ten senders at 20 lines a second), `flood` (as fast as Fadim reads: 10,000 and 20,000 lines from a server that cannot drop it), `load` (2,000 lines from 20 senders), `stall` (3,000 lines while the main thread stops for 8 s). Each checks every line shows once, in each sender's order, not only the last |
 | A slow screen never gets Fadim dropped | Done | `stall`; the reader runs off the main thread (commit ad6eac8) |
-| Dedupe | Done | `bouncer`, `soju`, `znc`; unit `replayedMessagesWithTheSameTimeAllShow`, `replayKeepsMessagesThatShareTheLastSeenMillisecond` |
+| Dedupe | Done | `soju`, `znc`; unit `replayedMessagesWithTheSameTimeAllShow`, `replayKeepsMessagesThatShareTheLastSeenMillisecond` |
 | Unicode, Arabic and bidirectional text | Done | `channel` sends Arabic; unit `FDBidiTests`; a snapshot shows it right-aligned |
 | WKWebView | Done | commit c86aa4e; docs/decisions.md |
 | The message view loads nothing from the network or outside Fadim's folders | Done | `untrusted` |
@@ -147,7 +147,7 @@ Requested capabilities are listed in `Source/IRC/FDIRCSession.m`.
 
 | Requirement | Status | Evidence |
 | --- | --- | --- |
-| Local logging, and none when it is off | Done | `channel` reads the log files. `logs` checks that two channels on one account have separate transcripts and search results, and that a message received with logging off is in no transcript. |
+| Local logging, and none when it is off | Done | `channel` checks that logs are written and private. `logs` reads them back and checks that two channels on one account have separate transcripts and search results, and that a message received with logging off is in no transcript. |
 | Log search | Done | `logs`: through the viewer's search field, two accounts, English and Arabic, 5,000 messages, words typed a letter at a time, each match listed once (overlapping searches fixed in commits e7161d7 and 4b5983f) |
 | Index recovery | Done | `logs`: with the index corrupted, and with it deleted, the same searches give the same results |
 | Retention preference | Done | unit `FDLogRetentionTests`; `channel` and `logs` check an expired transcript goes and is not found |
@@ -192,7 +192,7 @@ Measured on the release build; method and details in docs/performance.md.
 | Thousands of members | Done | `load`: 3,002 members listed 0.25 s after the JOIN; 1,000 joins, parts and quits reflected 0.4 s after they were sent |
 | Time to the screen | Done | `load`: socket to page median 31.7 ms, to the next frame drawn 49.3 ms (lines are grouped every 25 ms) |
 | Scrolling | Done | `load`: 5,000 lines at 60 frames a second, no frame over 25 ms; the member list scrolls in 0.04 ms a step |
-| Repeated connections, windows and tabs | Done | `load`: 20 connects; three rounds of 30 tabs; open files and threads go back each time, memory figures in docs/performance.md |
+| Repeated connections, windows and tabs | Done | `load`: 20 connects; three rounds of 30 tabs; open files and web processes go back, memory and thread figures in docs/performance.md |
 | A stalled main thread | Done | `stall`: the main thread stops for 8 s while 3,000 long lines arrive; the server does not drop Fadim, and every line shows afterwards, once and in order |
 | Energy use | Not done | not measured |
 

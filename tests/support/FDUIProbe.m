@@ -11,12 +11,8 @@
  * Commands:
  *   wait <seconds>            let the run loop spin
  *   snapshot <name>           every visible window → <name>-<n>.png
- *   windows                   append visible windows and their frames to report.txt
  *   menu <A>/<B>/<C>          perform the menu item found by its titles
  *   expect-window <title>     fail unless a visible window has this title
- *   expect-menu <A>/<B>       fail unless the menu item exists
- *   expect-no-menu <A>/<B>    fail if the menu item exists
- *   close-key                 close the key window
  *   quit                      terminate the app; the exit status is 0 only if nothing failed
  *
  * IRC commands (they drive the app's own objects, as a user's clicks would reach them):
@@ -42,12 +38,11 @@
  *   simulate-path-lost / simulate-path-back
  *                                     tell the account's connection its network path became unusable or usable,
  *                                     as Network.framework does on a Wi-Fi or VPN change (simulated)
- *   expect-connection-same / keep-connection
- *                                     remember the account's current connection, then fail if it changed
  *   irc-pref <key>=<value>            set an account preference; "@int:5", "@bool:1" or a string
  *   irc-password <password>           give the account a password for this run only; the probe keeps Fadim
  *                                     away from every keychain, so nothing is looked up or saved there
  *   irc-connect / irc-disconnect      bring the account online or offline
+ *   irc-expect-enabled <1|0>          fail unless the account is enabled, or is disabled and offline
  *   wait-online <s> / wait-offline <s>
  *   irc-join <#channel>               open the channel the way Join Chat does
  *   irc-query <nick>                  open a private chat
@@ -73,6 +68,9 @@
  *   expect-no-text <chat> <text>      fail if the message view shows the text
  *   expect-count <chat> <n> <text>    fail unless the text appears exactly n times
  *   wait-participant <chat> <s> <nick>, expect-no-participant <chat> <nick>
+ *   wait-members <chat> <s> <n>       wait until the chat and its member list show n members, and report how long
+ *                                     that took
+ *   scroll-members <chat>             scroll the member list from top to bottom and report how long each step took
  *   expect-topic <chat> <text>        fail unless the chat's topic contains the text
  *   expect-unread <chat> <n>          fail unless the chat has n unviewed messages
  *   expect-flag <chat> <nick> <op|voice|none>
@@ -81,21 +79,20 @@
  *                                     footprint of the WebContent processes behind open web views
  *   startup                           report the seconds from process start to Fadim's "finished loading"
  *   block-main <s>                    keep the main thread busy for that long, as a slow machine would
- *   events                            report the contact-alert events generated so far
  *   reset-events
  *   expect-events <eventID> <n>       fail unless the event was generated n times
  *   scroll <chat> <top|bottom|up N>   scroll the message view
  *   expect-at-bottom <chat> / expect-not-at-bottom <chat>
  *   js <chat> <expression>            report the value of a JavaScript expression in the message view
  *   wait-js <chat> <s> <expression>   wait until the JavaScript expression is true in the message view
- *   marks <chat>                      report the message view's marks and which way they lie
  *   expect-previous-mark <chat>       fail unless a mark lies above the visible part of the view
  *   jump-previous-mark <chat>         scroll to the previous mark, as Previous Mark in the menu does
  *   user-edit-topic <chat> <text>     double-click the topic, type the text and press Return, as a user
- *   view-state <chat>                 report the message view's queue length and readiness
  *   expect-js <chat> <expression>     fail unless the JavaScript expression is true in the message view
  *   expect-view-fills <chat>          fail unless the chat's message view reaches the top of its tab
  *   resize-window <chat> <w> <h>      resize the chat's window, as dragging its corner does
+ *   raise <chat> / lower <chat>       float the chat's window above other apps' windows, or put it back
+ *   window-state <chat>               report whether the chat's window can be seen
  *   keep-view <chat>                  remember the message view's text, marks and scroll position
  *   kill-web <chat>                   end the message view's WebContent process, as a crash or the system would
  *   expect-view-kept <chat> <s>       wait until the message view shows the kept text, marks and scroll
@@ -104,9 +101,10 @@
  *   save-menus <file>                 write the menu bar's menus, items and submenus to <out>/<file>; items
  *                                     AppKit keeps hidden (shortcut holders) and alternates are marked
  *   check-menus                       fail if a menu shows two items that look and act the same (title, action,
- *                                     target, tag and represented object), or has an item whose action no class
- *                                     implements (an item that can never be enabled)
- *   menu-action <selector>            send a menu action, as choosing its menu item does
+ *                                     target, tag and represented object), or has an item that can never do
+ *                                     anything: it has no action, or one no class implements
+ *   applescript <source>              run AppleScript inside Fadim and report its result; "$app" stands for
+ *                                     Fadim's bundle identifier
  *   get-info <chat>                   open the Get Info window for the chat's contact
  *   expect-control-text <title> | <text>  fail unless a label or button in that window shows the text
  *   expect-no-control-text <title> | <text>  fail if a visible label or button in that window shows the text
@@ -136,12 +134,14 @@
  *   save-icon <what> <file>           write that icon to <out>/<file> as a 256-pixel PNG
  *   expect-no-notification <text>     fail if any notification so far contains the text
  *   wait-chat <s> <name>              wait until a chat with this name is open
+ *   close-chat <chat>                 close the chat, as its tab's close button does
  *   open-url <url>                    hand the app a URL, as opening a link in another app does
  *   expect-alert <s> <text>           wait for a modal alert whose message contains the text
  *   expect-no-alert <text>            fail if any window on screen shows the text
  *   alert-button <title>              press a button of the open modal alert
  *   deactivate                        put Fadim behind other apps, and wait until it is
- *   simulate-foreground               report an active app to the notification action for the rest of this launch
+ *   simulate-foreground               report an active app to the notification action for the rest of this launch,
+ *                                     and keep the active chat when the system's focus goes elsewhere
  *   signal <name>                     create <out>/signal-<name> for the test driver
  *   wait-file <s> <name>              wait for the test driver to create <out>/go-<name>
  *
@@ -313,6 +313,12 @@ static void FDCheckMenu(NSMenu *menu, NSString *path, NSMutableArray<NSString *>
 		} else if (item.action) {
 			BOOL acts = item.target ? [item.target respondsToSelector:item.action] : FDAnyClassImplements(item.action);
 			if (!acts) [problems addObject:[NSString stringWithFormat:@"nothing implements %@: %@", NSStringFromSelector(item.action), itemPath]];
+		} else {
+			// AppKit leaves an item without an action when the nib names one its target does not have. A heading
+			// has none either; its items are indented below it.
+			NSInteger next = [menu indexOfItem:item] + 1;
+			BOOL heading = next < menu.numberOfItems && [menu itemAtIndex:next].indentationLevel > item.indentationLevel;
+			if (!heading) [problems addObject:[@"does nothing: " stringByAppendingString:itemPath]];
 		}
 	}
 }
@@ -410,8 +416,6 @@ static void FDSnapshot(NSString *name)
 
 static id gAccount;
 static NSMutableDictionary<NSString *, id> *gAccounts;
-/// The connection each account had at keep-connection, by account UID.
-static NSMutableDictionary<NSString *, id> *gKeptConnections;
 static NSString *gKeptText;
 static NSArray<NSNumber *> *gKeptMarks;
 static double gKeptScrollY;
@@ -881,16 +885,6 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		SEL selector = NSSelectorFromString(@"viabilityChanged:");
 		if (![connection respondsToSelector:selector]) { FDFail(@"the account has no connection"); return YES; }
 		((void (*)(id, SEL, BOOL))objc_msgSend)(connection, selector, [command isEqualToString:@"simulate-path-back"]);
-	} else if ([command isEqualToString:@"keep-connection"]) {
-		id connection = [[gAccount valueForKey:@"session"] valueForKey:@"connection"];
-		if (!connection) { FDFail(@"the account has no connection to keep"); return YES; }
-		if (!gKeptConnections) gKeptConnections = [NSMutableDictionary dictionary];
-		gKeptConnections[[gAccount UID]] = connection;
-	} else if ([command isEqualToString:@"expect-connection-same"]) {
-		id connection = [[gAccount valueForKey:@"session"] valueForKey:@"connection"];
-		id kept = gKeptConnections[[gAccount UID]];
-		if (!kept) FDFail([@"keep-connection was not used for " stringByAppendingString:[gAccount UID]]);
-		else if (!connection || connection != kept) FDFail([[gAccount UID] stringByAppendingString:@"'s connection changed"]);
 	} else if ([command isEqualToString:@"debug-log"]) {
 		// Debug logging starts off in a release build, and the debug controller watches the Write Debug
 		// Log preference only once AIEnableDebugLogging() has announced it, as the hidden
@@ -1219,8 +1213,6 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 	} else if ([command isEqualToString:@"startup"]) {
 		if (gLoadedAfter <= 0) FDFail(@"Fadim never posted AIApplicationDidFinishLoading");
 		else FDReport([NSString stringWithFormat:@"startup %.3fs", gLoadedAfter]);
-	} else if ([command isEqualToString:@"events"]) {
-		for (NSString *eventID in gEvents) FDReport([NSString stringWithFormat:@"event %@ x%lu", eventID, (unsigned long)[gEvents countForObject:eventID]]);
 	} else if ([command isEqualToString:@"reset-events"]) {
 		FDCountEvents();
 		[gEvents removeAllObjects];
@@ -1240,10 +1232,6 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		BOOL atBottom = [state isEqualToString:@"bottom"];
 		if (atBottom != [command isEqualToString:@"expect-at-bottom"]) FDFail([NSString stringWithFormat:@"%@: %@ is %@", command, argument, state]);
 		else FDReport([NSString stringWithFormat:@"scroll %@ %@", argument, state]);
-	} else if ([command isEqualToString:@"view-state"]) {
-		id controller = [[[FDChat(argument) chatContainer] messageViewController] messageDisplayController];
-		FDReport([NSString stringWithFormat:@"view-state %@ queued=%@ webViewReady=%@ documentReady=%@", argument,
-		          [[controller valueForKey:@"contentQueue"] valueForKey:@"@count"], [controller valueForKey:@"webViewIsReady"], [controller valueForKey:@"documentIsReady"]]);
 	} else if ([command isEqualToString:@"user-edit-topic"]) {
 		// Edits the topic as a user does: double-click it, type, press Return. The events go through
 		// the window, so the page sees them as the user's own.
@@ -1285,14 +1273,14 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			return chat && [FDJS(chat, [NSString stringWithFormat:@"String(!!(%@))", script]) isEqualToString:@"true"];
 		});
 		return NO;
-	} else if ([command isEqualToString:@"marks"] || [command isEqualToString:@"expect-previous-mark"]) {
+	} else if ([command isEqualToString:@"expect-previous-mark"]) {
 		id webView = FDWebView(FDChat(argument));
 		NSArray *locations = FDMarks(FDChat(argument));
 		BOOL previous = [[webView valueForKey:@"previousMarkExists"] boolValue];
 		FDReport([NSString stringWithFormat:@"marks %@ at=%@ previous=%d next=%d focus=%d", argument,
 		          [locations componentsJoinedByString:@","], previous,
 		          [[webView valueForKey:@"nextMarkExists"] boolValue], [[webView valueForKey:@"focusMarkExists"] boolValue]]);
-		if ([command isEqualToString:@"expect-previous-mark"] && !previous) FDFail([@"no mark above the view in " stringByAppendingString:argument]);
+		if (!previous) FDFail([@"no mark above the view in " stringByAppendingString:argument]);
 	} else if ([command isEqualToString:@"jump-previous-mark"]) {
 		[[[[FDChat(argument) chatContainer] messageViewController] messageDisplayController] jumpToPreviousMark];
 	} else if ([command isEqualToString:@"keep-view"]) {
@@ -1518,8 +1506,6 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 			if (window.visible && [window.title isEqualToString:title] && FDViewShowsText(window.contentView, text)) found = YES;
 		}
 		if (!found) FDFail([NSString stringWithFormat:@"no visible control in \"%@\" shows %@", title, text]);
-	} else if ([command isEqualToString:@"menu-action"]) {
-		if (![NSApp sendAction:NSSelectorFromString(argument) to:nil from:nil]) FDFail([@"nothing handled " stringByAppendingString:argument]);
 	} else if ([command isEqualToString:@"save-menus"]) {
 		NSMutableString *text = [NSMutableString string];
 		for (NSMenuItem *top in NSApp.mainMenu.itemArray) {
@@ -1567,6 +1553,14 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		Method active = plugin ? class_getInstanceMethod(plugin, sel_registerName("applicationIsActive")) : NULL;
 		if (active) method_setImplementation(active, imp_implementationWithBlock(^BOOL(id self) { return YES; }));
 		else FDFail(@"cannot simulate an active app for notifications");
+		// The chat window can still lose the system's focus, to an app the user is working in. Fadim then has no
+		// active chat, which is right for an app that is not in front but not for one that is to look so.
+		Class chatWindow = objc_getClass("AIMessageWindowController");
+		Method resign = chatWindow ? class_getInstanceMethod(chatWindow, @selector(windowDidResignKey:)) : NULL;
+		if (resign) method_setImplementation(resign, imp_implementationWithBlock(^(id self, NSNotification *note) {
+			FDReport(@"simulate-foreground: the chat window lost the system's focus; Fadim is not told");
+		}));
+		else FDFail(@"cannot keep the chat active while an active app is simulated");
 	} else if ([command isEqualToString:@"deactivate"]) {
 		// Put Fadim behind other apps, as when someone works elsewhere. Fadim notifies only for chats
 		// that are not in front of the user. -deactivate can leave an app in front when nothing else takes
@@ -1663,9 +1657,6 @@ static void FDRunLine(NSString *line)
 		return;
 	} else if ([command isEqualToString:@"snapshot"]) {
 		FDSnapshot(argument);
-	} else if ([command isEqualToString:@"windows"]) {
-		for (NSWindow *window in FDVisibleWindows())
-			FDReport([NSString stringWithFormat:@"window %@ \"%@\" %@", NSStringFromClass(window.class), window.title, NSStringFromRect(window.frame)]);
 	} else if ([command isEqualToString:@"menu"]) {
 		NSMenuItem *item = FDMenuItem(argument);
 		if (!item) {
@@ -1678,12 +1669,6 @@ static void FDRunLine(NSString *line)
 		BOOL found = NO;
 		for (NSWindow *window in FDVisibleWindows()) found |= [window.title isEqualToString:argument];
 		if (!found) FDFail([@"no window titled " stringByAppendingString:argument]);
-	} else if ([command isEqualToString:@"expect-menu"]) {
-		if (!FDMenuItem(argument)) FDFail([@"missing menu item " stringByAppendingString:argument]);
-	} else if ([command isEqualToString:@"expect-no-menu"]) {
-		if (FDMenuItem(argument)) FDFail([@"unexpected menu item " stringByAppendingString:argument]);
-	} else if ([command isEqualToString:@"close-key"]) {
-		[[NSApp keyWindow] performClose:nil];
 	} else if ([command isEqualToString:@"quit"]) {
 		// Write the preferences still waiting to be saved, as quitting Fadim does, so a later run on a kept
 		// home starts from them.

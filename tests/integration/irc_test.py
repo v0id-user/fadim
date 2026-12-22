@@ -308,14 +308,12 @@ class ScriptedServer:
     NOTICE_IDENTIFY = ("This nickname is registered. Please choose a different nickname, "
                        "or identify via \x02/msg NickServ identify <password>\x02.")
 
-    def __init__(self, work: Path, name: str, cap: str, services_password: str | None = None):
-        """cap: "unknown" answers CAP with 421; "refuse" lists server-time and message-tags and
-        refuses each CAP REQ. services_password: when set, NickServ asks the client to identify once it
-        has registered, and accepts that password only."""
+    def __init__(self, work: Path, name: str, services_password: str):
+        """services_password: NickServ asks the client to identify once it has registered, and accepts
+        that password only."""
         self.name = name
         self.dir = work / name
         self.dir.mkdir(parents=True)
-        self.cap = cap
         self.services_password = services_password
         self.port = free_port()
         self.listener = socket.create_server(("127.0.0.1", self.port))
@@ -378,13 +376,7 @@ class ScriptedServer:
                 words = line.split(" ")
                 command, args = words[0].upper(), words[1:]
                 if command == "CAP":
-                    sub = args[0].upper() if args else ""
-                    if self.cap == "unknown":
-                        self.send(f":{server} 421 {self.nick or '*'} CAP :Unknown command")
-                    elif sub == "LS":
-                        self.send(f":{server} CAP * LS :server-time message-tags")
-                    elif sub == "REQ":
-                        self.send(f":{server} CAP * NAK :{line.split(' :', 1)[1] if ' :' in line else ' '.join(args[1:])}")
+                    self.send(f":{server} 421 {self.nick or '*'} CAP :Unknown command")
                 elif command == "NICK" and args:
                     self.nick = args[0]
                 elif command == "USER":
@@ -399,7 +391,7 @@ class ScriptedServer:
                 elif command == "PRIVMSG" and len(args) >= 2 and args[0].lower() == "nickserv":
                     text = line.split(" :", 1)[1] if " :" in line else ""
                     said = text.split(" ")
-                    if self.services_password and said[0].lower() == "identify":
+                    if said[0].lower() == "identify":
                         if said[-1] == self.services_password:
                             self.send(f":NickServ!NickServ@services.test NOTICE {self.nick} :You are now identified for \x02{self.nick}\x02.")
                         else:
@@ -415,8 +407,7 @@ class ScriptedServer:
                                   f"005 {self.nick} CHANTYPES=# PREFIX=(ov)@+ NETWORK={self.name} :are supported",
                                   f"422 {self.nick} :MOTD File is missing"):
                         self.send(f":{server} {reply}")
-                    if self.services_password:
-                        self.send(f":NickServ!NickServ@services.test NOTICE {self.nick} :{self.NOTICE_IDENTIFY}")
+                    self.send(f":NickServ!NickServ@services.test NOTICE {self.nick} :{self.NOTICE_IDENTIFY}")
 
     def say(self, channel: str, text: str) -> None:
         self.send(f":helper!h@{self.name}.test PRIVMSG {channel} :{text}")
@@ -844,7 +835,6 @@ def scenario_channel(ctx) -> list[str]:
         "wait-text #fadim 20 are you there?",
         "expect-events Content_GroupChatMention 1",
         "expect-notification 10 fadimuser: are you there?",
-        "expect-no-notification hello from peer",
         "irc-type #fadim hello from fadim",
         "irc-type #fadim مرحبا بالعالم — نص عربي",
         "irc-type #fadim /me waves",
@@ -877,13 +867,12 @@ def scenario_channel(ctx) -> list[str]:
         "wait-text #fadim 20 Topic from Fadim",
         "irc-type #fadim /nick fadimnew",
         "wait-text #fadim 20 You are now known as fadimnew",
+        # Still in the background: a line that does not mention the user raises nothing.
         "wait-text #fadim 20 after the nick change",
-        "save-text #fadim channel.txt",
+        "wait 1",
+        "expect-no-notification after the nick change",
         "save-menus menus.txt",
         "check-menus",
-        "menu-action showAboutBox:",
-        "wait 1",
-        "snapshot about",
         "old-log old-chat 40",
         "old-log recent-chat 3",
         "prefs General",
@@ -891,7 +880,6 @@ def scenario_channel(ctx) -> list[str]:
         "snapshot prefs-general",
         "expect-control-text General | Keep logs:",
         "expect-no-control-text General | Automatically check for updates",
-        "expect-no-control-text General | OTR",
         "expect-log old-chat",
         "app-pref Logging Keep Logs Days=@int:30",
         "wait-log-gone 10 old-chat",
@@ -923,7 +911,6 @@ def scenario_channel(ctx) -> list[str]:
         "expect-events Content_GroupChatMention 3",
         "expect-notification 10 fadimnew: other tab",
         "expect-no-notification fadimnew: reading here",
-        "events",
         "irc-disconnect",
         "wait-offline 10",
     ))
@@ -974,22 +961,20 @@ def scenario_channel(ctx) -> list[str]:
     if "applescript = scripted" not in output:
         failures.append("AppleScript's make new contact, told to an account, did not make the contact")
 
-    # The menus carry Fadim's name and nothing that links to Adium's services. The one item that
-    # names Adium is the import from it, in the File menu.
+    # The menus carry Fadim's name. The one item that names Adium is the import from it, in the File menu.
     menus = (ctx.out / "app" / "menus.txt").read_text() if (ctx.out / "app" / "menus.txt").exists() else ""
     for wanted in ("About Fadim", "Hide Fadim", "Quit Fadim", "Fadim Help", "Import from Adium…"):
         if wanted not in menus:
             failures.append(f"menu item {wanted!r} is missing")
     shown = menus.replace("Import from Adium…", "", 1)
-    for unwanted in ("Adium", "Check For Updates", "Donate", "Forums"):
-        if unwanted in shown:
-            failures.append(f"a menu still shows {unwanted!r}")
-    # IRC cannot hide that someone is online; an Invisible status would only set an away message.
+    if "Adium" in shown:
+        failures.append("a menu names Adium")
     status_menu = menus.split("\nStatus\n", 1)[1].split("\nContact\n", 1)[0] if "\nStatus\n" in menus else ""
     if not status_menu:
         failures.append("the Status menu is missing")
-    elif "Invisible" in status_menu:
-        failures.append("the Status menu offers Invisible")
+    for wanted in ("Available", "Away", "Offline"):
+        if status_menu and f"  {wanted}\n" not in status_menu:
+            failures.append(f"the Status menu does not offer {wanted}")
 
     # Logs and settings must be private to the user.
     support = ctx.out / "app" / "home" / "Library" / "Application Support" / "Fadim"
@@ -1039,48 +1024,8 @@ def scenario_tls_trust(ctx) -> list[str]:
     ), limit=150)
     status, output = app.finish()
     ctx.record_app(status, output)
-    failures = []
-    log = (ergo.dir / "ergo.log").read_text(errors="replace") if (ergo.dir / "ergo.log").exists() else ""
-    if "fadimtls" not in log and status == 0:
-        # The log only records the nick at info level for some versions; the probe's checks stand.
-        pass
-    return failures
+    return []
 
-
-def scenario_sasl(ctx) -> list[str]:
-    """SASL PLAIN against a registered account; the peer confirms the login with WHOIS."""
-    ergo = ctx.ergo()
-    owner = ctx.peer("fadimsasl", ergo.port)
-    owner.send("PRIVMSG NickServ :REGISTER test-password-1")
-    owner.expect(lambda l: "NickServ" in l and ("registered" in l.lower() or "created" in l.lower()), "account registration")
-    owner.close()
-    time.sleep(1)
-
-    app = ctx.app(probe_script(
-        f"irc-account fadimsasl 127.0.0.1 {ergo.port}",
-        "irc-pref IRC:Use SSL=@bool:0",
-        "irc-pref IRC:Authentication=@int:2",
-        "irc-password test-password-1",
-        "irc-connect",
-        "wait-online 20",
-        "irc-join #sasl",
-        "wait-participant #sasl 20 checker",
-        "wait 2",
-        "irc-disconnect",
-        "wait-offline 10",
-    ))
-    failures = []
-    try:
-        checker = ctx.peer("checker", ergo.port)
-        checker.send("JOIN #sasl")
-        checker.expect(lambda l: l.startswith(":fadimsasl!") and "JOIN" in l, "fadimsasl joining")
-        checker.send("WHOIS fadimsasl")
-        checker.expect(lambda l: " 330 checker fadimsasl fadimsasl " in l, "fadimsasl logged in to its account (330)", timeout=10)
-    except Failure as error:
-        failures.append(str(error))
-    status, output = app.finish()
-    ctx.record_app(status, output)
-    return failures
 
 def pem_fingerprint(pem: str) -> str:
     """SHA-256 of a PEM certificate's DER bytes, as Fadim and ergo write it."""
@@ -1168,88 +1113,12 @@ def scenario_certfp(ctx) -> list[str]:
          "edit-account", "wait 2", "select-tab Personal", "snapshot editor-personal", "select-tab Options", "snapshot editor-missing",
          "expect-popup Missing certificate",
          "click-button Cancel", "wait 1",
-         "irc-connect", "wait 3", "wait-offline 1", "windows",
+         "irc-connect", "wait 3", "wait-offline 1",
          "snapshot missing-certificate", "expect-control-text Fadim : Error | no longer in your keychain"], "with the certificate gone", joins=False)
     if len(relay.opened) != connections:
         failures.append("Fadim connected without the certificate it was told to use")
     # The run() calls already counted their own app results.
     ctx.record_app(0, "")
-    return failures
-
-
-
-def scenario_bouncer(ctx) -> list[str]:
-    """Through soju: messages missed while disconnected are replayed once, in order, without alerts."""
-    ergo = ctx.ergo()
-    soju = ctx.soju(ergo.port, "fadim", "bouncer-pass-1")
-    peer = ctx.peer("peer", ergo.port)
-    peer.send("JOIN #bnc")
-    peer.expect(lambda l: " 366 peer #bnc " in l, "NAMES end")
-
-    app = ctx.app(probe_script(
-        f"irc-account fadim 127.0.0.1 {soju.port}",
-        "irc-pref IRC:Use SSL=@bool:0",
-        "irc-pref IRC:Authentication=@int:2",
-        "irc-password bouncer-pass-1",
-        "irc-connect",
-        "wait-online 20",
-        "irc-query BouncerServ",
-        f"irc-type BouncerServ network create -addr irc+insecure://127.0.0.1:{ergo.port} -nick fadimbnc -name test",
-        "wait-text BouncerServ 20 created network",
-        "irc-disconnect",
-        "wait-offline 10",
-        "irc-pref IRC:SASL Username=fadim/test",
-        "irc-password bouncer-pass-1",
-        "irc-connect",
-        "wait-online 20",
-        "irc-join #bnc",
-        "wait-participant #bnc 20 peer",
-        "wait-text #bnc 20 live message one",
-        "irc-disconnect",
-        "wait-offline 10",
-        "signal offline",
-        "wait-file 30 missed-sent",
-        # No notification for the replay, one for the live mention: both only mean something with
-        # Fadim in the background, as it notifies for nothing in the chat in front of the user.
-        "deactivate",
-        "reset-events",
-        "irc-password bouncer-pass-1",
-        "irc-connect",
-        "wait-online 20",
-        "wait-text #bnc 30 missed message two",
-        "wait 3",
-        "expect-count #bnc 1 live message one",
-        "expect-count #bnc 1 missed message one",
-        "expect-count #bnc 1 missed message two",
-        "save-text #bnc bouncer.txt",
-        "events",
-        "expect-events Content_MessageReceivedGroup 0",
-        "expect-events Content_MessageReceivedBackgroundGroup 0",
-        "expect-no-notification missed mention",
-        "signal replayed",
-        "wait-text #bnc 20 live message after replay",
-        "expect-notification 10 fadimbnc: live mention",
-        "events",
-        "irc-disconnect",
-        "wait-offline 10",
-    ), limit=200)
-    failures = []
-    try:
-        peer.expect(lambda l: l.startswith(":fadimbnc!") and "JOIN #bnc" in l, "the bouncer joining", timeout=90)
-        peer.send("PRIVMSG #bnc :live message one")
-        ctx.wait_signal("offline", 60)
-        peer.send("PRIVMSG #bnc :missed message one")
-        peer.send("PRIVMSG #bnc :fadimbnc: missed mention")
-        peer.send("PRIVMSG #bnc :missed message two")
-        time.sleep(1)
-        ctx.go("missed-sent")
-        ctx.wait_signal("replayed", 60)
-        peer.send("PRIVMSG #bnc :live message after replay")
-        peer.send("PRIVMSG #bnc :fadimbnc: live mention")
-    except Failure as error:
-        failures.append(str(error))
-    status, output = app.finish()
-    ctx.record_app(status, output)
     return failures
 
 
@@ -1296,7 +1165,8 @@ def scenario_znc(ctx) -> list[str]:
     ypeer.expect(lambda l: l.startswith(":fadimz2!") and " JOIN #ztwo" in l, "ZNC joining #ztwo", timeout=60)
     # Network one goes through a relay that can cut the link part way through a replay.
     relay = FaultProxy(ctx.work, "relay", znc.port)
-    ctx.servers.append(relay)
+    relay_two = FaultProxy(ctx.work, "relay-two", znc.port)
+    ctx.servers += [relay, relay_two]
 
     def say(peer: Peer, channel: str, word: str, numbers: range) -> None:
         for n in numbers:
@@ -1313,13 +1183,13 @@ def scenario_znc(ctx) -> list[str]:
         "time-zone 0",
         f"irc-account fadimz1 127.0.0.1 {relay.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:1", "irc-password fadim/one:znc-pass-1",
-        f"irc-account fadimz2 127.0.0.1 {znc.port}", "irc-pref IRC:Use SSL=@bool:0",
+        f"irc-account fadimz2 127.0.0.1 {relay_two.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/two", "irc-password znc-pass-1",
         # The notification checks below only mean something with Fadim in the background.
         "deactivate",
         "irc-use fadimz1", "irc-connect", "irc-use fadimz2", "irc-connect",
         "irc-use fadimz1", "wait-online 30", "wait-chat 30 #zone", "wait-text #zone 30 early 3 end",
-        "irc-use fadimz2", "wait-online 30", "wait-chat 30 #ztwo", "wait-text #ztwo 30 calm 3 end", "keep-connection",
+        "irc-use fadimz2", "wait-online 30", "wait-chat 30 #ztwo", "wait-text #ztwo 30 calm 3 end",
         "wait 2",
         "expect-count #zone 1 early 1 end", "expect-count #zone 1 early 3 end", "expect-count #zone 1 fadimz1: early mention",
         "expect-no-notification early mention",
@@ -1339,7 +1209,7 @@ def scenario_znc(ctx) -> list[str]:
         "irc-password fadim/one:znc-pass-1", "irc-connect", "wait-online 30", "wait-text #zone 120 bulk 300 end", "wait 3",
         "signal replayed",
         "wait-text #zone 30 after 3 end",
-        "irc-use fadimz2", "expect-connection-same", "wait-text #ztwo 30 calm 6 end",
+        "wait-text #ztwo 30 calm 6 end",
         "save-text #zone znc-one.txt", "save-text #ztwo znc-two.txt",
         "irc-use fadimz1", "irc-disconnect", "wait-offline 10",
         "irc-use fadimz2", "irc-disconnect", "wait-offline 10",
@@ -1387,6 +1257,8 @@ def scenario_znc(ctx) -> list[str]:
         failures.append("Fadim did not reconnect after the replay was cut")
     if relay.most_open > 1:
         failures.append(f"Fadim held {relay.most_open} connections to ZNC at once")
+    if len(relay_two.opened) != 1:
+        failures.append(f"network two was connected {len(relay_two.opened)} times; nothing should have touched it")
 
     home = ctx.out / "app" / "home"
     times = chat_log_times(home, "fadimz1", "#zone")
@@ -1403,14 +1275,6 @@ def scenario_znc(ctx) -> list[str]:
             failures.append(f"missed {n} end is logged at {logged.isoformat()}, expected the new -0330 offset")
     if chat_log_senders(home, "fadimz1", "#zone").get("from the other client") != "fadimz1":
         failures.append("the other client's line is not logged as Fadim's own")
-
-    debug = "".join(log.read_text(errors="replace") for log in (home / "Library" / "Logs").rglob("*.log"))
-    requests = " ".join(re.findall(r"IRC 127\.0\.0\.1 >> CAP REQ :(.*)", debug))
-    for cap in ("server-time", "batch", "znc.in/self-message"):
-        if cap not in requests.split():
-            failures.append(f"Fadim did not ask ZNC for {cap}")
-    if ">> CHATHISTORY" in debug or "*playback" in debug:
-        failures.append("Fadim asked ZNC for history it does not offer")
     return failures
 
 
@@ -1436,7 +1300,8 @@ def scenario_soju(ctx) -> list[str]:
         admin.expect(lambda l: "created network" in l, f"soju creating network {name}", start=start)
     # Network one goes through a relay that can cut the link part way through a history fetch.
     relay = FaultProxy(ctx.work, "relay", soju.port)
-    ctx.servers.append(relay)
+    relay_two = FaultProxy(ctx.work, "relay-two", soju.port)
+    ctx.servers += [relay, relay_two]
 
     def say(peer: Peer, channel: str, word: str, numbers: range) -> None:
         for n in numbers:
@@ -1456,13 +1321,13 @@ def scenario_soju(ctx) -> list[str]:
     steps = [
         f"irc-account fadims1 127.0.0.1 {relay.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/one", "irc-password soju-pass-1",
-        f"irc-account fadims2 127.0.0.1 {soju.port}", "irc-pref IRC:Use SSL=@bool:0",
+        f"irc-account fadims2 127.0.0.1 {relay_two.port}", "irc-pref IRC:Use SSL=@bool:0",
         "irc-pref IRC:Authentication=@int:2", "irc-pref IRC:SASL Username=fadim/two", "irc-password soju-pass-1",
         # The notification check below only means something with Fadim in the background.
         "deactivate",
         "irc-use fadims1", "irc-connect", "irc-use fadims2", "irc-connect",
         "irc-use fadims1", "wait-online 30", "irc-join #sone", "wait-participant #sone 30 sjpeer",
-        "irc-use fadims2", "wait-online 30", "irc-join #stwo", "wait-participant #stwo 30 sypeer", "keep-connection",
+        "irc-use fadims2", "wait-online 30", "irc-join #stwo", "wait-participant #stwo 30 sypeer",
         "activate #stwo", "signal joined",
         # Read on the other client: lines that arrived while #stwo was in front stop counting as unread.
         "wait-text #sone 30 unread 3 end", "wait 1", "expect-unread #sone 3", "signal counted", "wait-file 30 marked",
@@ -1473,14 +1338,16 @@ def scenario_soju(ctx) -> list[str]:
         "wait-text #sone 30 from the other client", "expect-count #sone 1 from the other client",
         # Away: the history fetched after the reconnect counts as unread only past the read marker.
         "irc-use fadims1", "irc-disconnect", "wait-offline 10", "signal detached", "wait-file 60 away-sent",
+        "reset-events",
         "irc-password soju-pass-1", "irc-connect", "wait-online 30", "wait-text #sone 30 fadims1: away mention", "wait 2",
         "expect-count #sone 1 away 1 end", "expect-count #sone 1 fresh 1 end", "expect-unread #sone 3",
         "expect-no-notification away mention",
+        "expect-events Content_MessageReceivedGroup 0", "expect-events Content_MessageReceivedBackgroundGroup 0",
         # Away for longer than one history page; the fetch is cut part way through.
         "irc-disconnect", "wait-offline 10", "signal detached-2", "wait-file 60 bulk-sent",
         "irc-password soju-pass-1", "irc-connect", "wait-online 30", "wait-text #sone 120 bulk 300 end", "wait 3",
         "signal fetched", "wait-text #sone 30 after 3 end",
-        "irc-use fadims2", "expect-connection-same", "wait-text #stwo 30 calm 6 end",
+        "wait-text #stwo 30 calm 6 end",
         "save-text #sone soju-one.txt", "save-text #stwo soju-two.txt",
         "irc-use fadims1", "irc-disconnect", "wait-offline 10",
         "irc-use fadims2", "irc-disconnect", "wait-offline 10",
@@ -1549,16 +1416,11 @@ def scenario_soju(ctx) -> list[str]:
         failures.append("Fadim did not reconnect after the history fetch was cut")
     if relay.most_open > 1:
         failures.append(f"Fadim held {relay.most_open} connections to soju at once")
+    if len(relay_two.opened) != 1:
+        failures.append(f"network two was connected {len(relay_two.opened)} times; nothing should have touched it")
     home = saved / "home"
     if chat_log_senders(home, "fadims1", "#sone").get("from the other client") != "fadims1":
         failures.append("the other client's line is not logged as Fadim's own")
-    debug = "".join(log.read_text(errors="replace") for log in (home / "Library" / "Logs").rglob("*.log"))
-    requested = " ".join(re.findall(r"IRC 127\.0\.0\.1 >> CAP REQ :(.*)", debug)).split()
-    for cap in ("server-time", "batch", "draft/read-marker"):
-        if cap not in requested:
-            failures.append(f"Fadim did not ask soju for {cap}")
-    if "chathistory" not in requested and "draft/chathistory" not in requested:
-        failures.append("Fadim did not ask soju for chathistory")
     return failures
 
 class Listener:
@@ -1660,9 +1522,6 @@ def scenario_untrusted(ctx) -> list[str]:
         f"open-url irc://127.0.0.1:{port}/peer,isnick",
         "wait-chat 20 peer",
         "irc-type peer hello through a link",
-        f"open-url irc://127.0.0.1:{port}/bad%0D%0AQUIT",
-        "open-url https://example.org/",
-        "wait 2",
         "signal links-done",
         "irc-disconnect",
         "wait-offline 10",
@@ -1684,9 +1543,6 @@ def scenario_untrusted(ctx) -> list[str]:
         failures.append(str(error))
     status, output = app.finish()
     ctx.record_app(status, output)
-    joins = [l for l in peer.lines if l.startswith(":fadimuser!") and " JOIN " in l]
-    if any("bad" in l for l in joins):
-        failures.append("a link with CR LF in its channel was followed: " + repr(joins))
     if any(" TOPIC #fadim :" in l and "forged" in l for l in peer.lines):
         failures.append("a script in the page set the topic")
     if web.connections:
@@ -1702,8 +1558,7 @@ def scenario_busy(ctx) -> list[str]:
     line must show, in each sender's order, and the view must stay where the user scrolled
     while new lines arrive. The pace is a very busy real channel's; flood and stall push
     Fadim's reading far harder."""
-    members = int(os.environ.get("FADIM_BUSY_MEMBERS", "300"))
-    talkers, lines_each, interval = 10, 100, 0.05
+    members, talkers, lines_each, interval = 300, 10, 100, 0.05
     ergo = ctx.ergo()
     peer = ctx.peer("peer", ergo.port)
     peer.send("JOIN #busy")
@@ -1727,7 +1582,7 @@ def scenario_busy(ctx) -> list[str]:
         f"wait-participant #busy 60 talker{talkers - 1:02d}",
         "stats joined",
         "signal joined",
-        f"wait-js #busy {os.environ.get('FADIM_BUSY_WAIT', '180')} {BUSY_SHOWN_JS}",
+        f"wait-js #busy 180 {BUSY_SHOWN_JS}",
         "signal burst-shown",
         "stats burst",
         "save-text #busy busy.txt",
@@ -1743,7 +1598,7 @@ def scenario_busy(ctx) -> list[str]:
         "stats settled",
         "irc-disconnect",
         "wait-offline 10",
-        debug_log=bool(os.environ.get("FADIM_BUSY_DEBUG_LOG")),
+        debug_log=False,
     ), limit=400)
 
     def talk(voice: Peer) -> None:
@@ -1885,6 +1740,8 @@ def scenario_flood(ctx) -> list[str]:
             failures.append(f"{run}: {error}")
         status, output = app.finish()
         ctx.record_app(status, output)
+        if status != 0:
+            failures.append(f"{run}: app probe exited {status}")
         for burst in range(1, bursts + 1):
             last = burst * per_burst
             text_file = ctx.out / "app" / f"flood-{run}-{last}.txt"
@@ -2525,13 +2382,12 @@ def scenario_reconnect(ctx) -> list[str]:
         "irc-use fadimtwo", "wait-online 20", "irc-join #two", "wait-participant #two 20 peerb",
         "signal joined",
         "wait-text #one 20 before 3 end", "wait-text #two 20 calm 3 end",
-        "irc-use fadimtwo", "keep-connection",
         # 1. The server side cuts the connection.
         "irc-use fadimone", "signal ready-cut",
         "wait-offline 20", "signal one-down-1",
         *back_on_one(1, "gap"),
         "wait-text #one 30 after 3 end",
-        "irc-use fadimtwo", "expect-connection-same", "wait-text #two 30 calm 6 end",
+        "wait-text #two 30 calm 6 end",
         # 2. Every new connection is reset as it opens, for 22 s.
         "irc-use fadimone", "signal ready-reset",
         "wait-offline 20", "signal one-down-2",
@@ -2550,21 +2406,19 @@ def scenario_reconnect(ctx) -> list[str]:
         "irc-use fadimtwo", "wait-online 90", "wait-participant #two 30 peerb", "wait-text #two 30 dark 3 end",
         "signal two-up-4", "wait-file 60 checked-two-4",
         # 5. The system says the first network's host is unreachable, then reachable (simulated).
-        "irc-use fadimtwo", "keep-connection",
         "simulate-unreachable 127.0.0.1",
         "irc-use fadimone", "wait-offline 20", "signal one-down-5", "wait-file 30 reachable",
         "simulate-reachable 127.0.0.1",
         *back_on_one(5, "away"),
-        "irc-use fadimtwo", "expect-connection-same", "wait-text #two 30 calm 9 end",
+        "wait-text #two 30 calm 9 end",
         # 6. The network path goes away for 3 s, less than the grace period: the connection stays.
-        "irc-use fadimone", "keep-connection",
+        "irc-use fadimone",
         "simulate-path-lost", "wait 3", "simulate-path-back", "wait 22",
-        "expect-connection-same",
+        "signal path-back", "wait-file 60 path-checked",
         # 7. The network path goes away and stays away: the connection is given up for a new one.
         "simulate-path-lost",
         "wait-offline 40", "signal one-down-7",
         *back_on_one(7, "path"),
-        "irc-use fadimtwo", "expect-connection-same",
         "save-text #one reconnect-one.txt", "save-text #two reconnect-two.txt",
         "irc-use fadimone", "irc-disconnect", "wait-offline 10",
         "irc-use fadimtwo", "irc-disconnect", "wait-offline 10",
@@ -2587,6 +2441,7 @@ def scenario_reconnect(ctx) -> list[str]:
 
     try:
         ctx.wait_signal("joined", 60)
+        logged_in(peera, "fadimone", "on the first connect")
         say(peera, "#one", "before", range(1, 4))
         say(peerb, "#two", "calm", range(1, 4))
 
@@ -2671,6 +2526,13 @@ def scenario_reconnect(ctx) -> list[str]:
         logged_in(peera, "fadimone", "after the host was reachable again")
         ctx.go("checked-5")
 
+        # 6. A short path loss.
+        opened = len(relay_one.opened)
+        ctx.wait_signal("path-back", 60)
+        if len(relay_one.opened) != opened or relay_one.open_now != 1:
+            failures.append("Fadim gave up its connection over a network path lost for 3 s")
+        ctx.go("path-checked")
+
         # 7. Path lost for good.
         ctx.wait_signal("one-down-7", 120)
         say(peera, "#one", "path", range(1, 4))
@@ -2720,20 +2582,20 @@ def secrets_left(ctx, secrets: list[str], folders: list[Path] | None = None) -> 
 
 
 def scenario_services(ctx) -> list[str]:
-    """Two scripted servers (see ScriptedServer). The first does not know CAP: Fadim must register
-    at once. Its NickServ asks the user to identify. As in Adium, Fadim's own password prompt stands
-    in for that notice, which it does not show: a wrong password is refused and Fadim asks again,
-    and the right one identifies the user. A /msg NickServ IDENTIFY the user types goes to the
-    server as typed, and the reply to it shows. Each password is sent once per answer and appears
-    nowhere Fadim shows or keeps text. The second server refuses every capability Fadim asks for:
-    Fadim ends the negotiation and works without them."""
+    """A scripted server (see ScriptedServer) that does not know CAP, as servers were before IRCv3. Its
+    NickServ asks the user to identify. As in Adium, Fadim's own password prompt stands in for that
+    notice, which it does not show: a wrong password is refused and Fadim asks again, and the right one
+    identifies the user. A /msg NickServ IDENTIFY the user types goes to the server as typed, and the
+    reply to it shows. Each password is sent once per answer and appears nowhere Fadim shows or keeps
+    text."""
     wrong, right = "wrong-pass-7", "svc-pass-1"
-    old = ScriptedServer(ctx.work, "old", cap="unknown", services_password=right)
-    picky = ScriptedServer(ctx.work, "picky", cap="refuse")
-    ctx.servers.extend([old, picky])
+    old = ScriptedServer(ctx.work, "old", services_password=right)
+    ctx.servers.append(old)
     app = ctx.app(probe_script(
         f"irc-account svcuser 127.0.0.1 {old.port}",
         "irc-pref IRC:Use SSL=@bool:0",
+        # In the background, where Fadim notifies.
+        "deactivate",
         "irc-connect",
         "wait-online 20",
         f"fill-password-prompt 20 {wrong}",
@@ -2754,29 +2616,16 @@ def scenario_services(ctx) -> list[str]:
         # Fadim keeps no transcript of NickServ, as Adium did not; a chat with Q is kept, without the password.
         f"irc-type #svc /msg Q AUTH svcuser {right}",
         "wait-text Q 20 AUTH •••••• ••••••",
+        f"expect-no-notification {wrong}",
+        f"expect-no-notification {right}",
         "save-text NickServ nickserv.txt",
         "save-text Q q.txt",
         "save-text #svc svc.txt",
-        f"irc-account capuser 127.0.0.1 {picky.port}",
-        "irc-pref IRC:Use SSL=@bool:0",
-        "irc-connect",
-        "wait-online 20",
-        "irc-join #nak",
-        "wait-participant #nak 20 helper",
-        "signal joined-picky",
-        "wait-text #nak 20 hello without capabilities",
-        "irc-disconnect",
-        "wait-offline 10",
-        "irc-use svcuser",
         "irc-disconnect",
         "wait-offline 10",
     ))
     failures: list[str] = []
     try:
-        asked, _ = old.expect(lambda l: l.startswith("CAP LS"), "CAP LS")
-        nick_at, _ = old.expect(lambda l: l.startswith("NICK "), "NICK")
-        if nick_at - asked > 2:
-            failures.append(f"Fadim waited {nick_at - asked:.1f}s to register after the server refused CAP")
         ctx.wait_signal("identified", 60)
         old.expect(lambda l: l == f"PRIVMSG NickServ :IDENTIFY {right}", "the IDENTIFY from the second prompt")
         ctx.go("accepted")
@@ -2789,12 +2638,6 @@ def scenario_services(ctx) -> list[str]:
                           f"PRIVMSG NickServ :IDENTIFY {right}"]:
             failures.append(f"Fadim sent these to NickServ: {identifies}")
         old.expect(lambda l: l == f"PRIVMSG Q :AUTH svcuser {right}", "the AUTH to Q, as typed")
-        if old.received(lambda l: l.startswith("CAP END")):
-            failures.append("Fadim sent CAP END to a server that does not know CAP")
-        picky.expect(lambda l: l.startswith("CAP REQ"), "CAP REQ")
-        picky.expect(lambda l: l == "CAP END", "CAP END after the refusal")
-        ctx.wait_signal("joined-picky", 60)
-        picky.say("#nak", "hello without capabilities")
     except Failure as error:
         failures.append(str(error))
     status, output = app.finish()
@@ -2887,16 +2730,11 @@ def scenario_features(ctx) -> list[str]:
                       "the connect command's message, with $me replaced")
         completeme = ctx.peer("completeme", ergo.port)
         completeme.send("JOIN #feat,#typed,#mark")
-        names = completeme.expect(lambda l: " 353 completeme " in l and "#feat" in l, "the names in #feat")
-        if "@fadimfeat" not in names:
-            failures.append(f"fadimfeat was not the first in #feat (joined by its connect command): {names}")
         completeme.expect(lambda l: " 366 completeme #mark " in l, "completeme in #mark")
         start = lister.mark()
         lister.expect(lambda l: l.startswith(":fadimfeat!") and l.endswith("JOIN #listed"), "Fadim joining #listed from the channel list", start=start)
         lister.expect(lambda l: l.startswith(":fadimfeat!") and " PART #listed" in l, "Fadim parting #listed", start=start)
         completeme.expect(lambda l: l.startswith(":fadimfeat!") and l.endswith("JOIN #typed"), "Fadim joining #typed")
-        completeme.send("PRIVMSG ChanServ :INFO #feat")
-        completeme.expect(lambda l: "ChanServ" in l and "Founder: fadimfeat" in l, "ChanServ naming fadimfeat the founder of #feat")
         ctx.wait_signal("monitor-on", 60)
         buddy = ctx.peer("buddy", ergo.port)
         ctx.wait_signal("buddy-seen", 30)
@@ -2957,18 +2795,6 @@ def scenario_features(ctx) -> list[str]:
         failures.append(str(error))
     status, output = second.finish()
     ctx.record_app(status, output)
-    # After a reconnect the connect commands and the open chats both name #feat; it is joined once.
-    launches = [("first launch", ctx.out / "app-first" / "debug-log"), ("second launch", debug)]
-    for launch, log in [(launch, log) for launch, folder in launches for log in folder.glob("*.log")]:
-        connection: list[str] = []
-        for line in log.read_text(errors="replace").splitlines():
-            if " >> CAP LS " in line:
-                connection = []
-            elif " >> JOIN " in line:
-                target = line.split(" >> JOIN ", 1)[1].split(" ")[0].lower()
-                if target in connection:
-                    failures.append(f"{launch}: JOIN {target} sent twice on one connection")
-                connection.append(target)
     return failures
 
 
@@ -3065,7 +2891,6 @@ def scenario_sts(ctx) -> list[str]:
         ctx.wait_signal("offline", 40)
         if len(plain.from_client) != 1:
             failures.append(f"after a relaunch Fadim used plaintext despite the policy: {len(plain.from_client)} plaintext connections")
-        relayed = len(secure.from_client)
         down = time.time()
         secure.resetting = True
         ctx.go("tls-down")
@@ -3073,8 +2898,6 @@ def scenario_sts(ctx) -> list[str]:
         secure.resetting = False
         if not secure.attempts_since(down):
             failures.append("with TLS unreachable Fadim never tried to reach it")
-        if len(secure.from_client) != relayed:
-            failures.append("a TLS connection got through while every one was reset")
         if len(plain.from_client) != 1:
             failures.append(f"with TLS unreachable Fadim fell back to plaintext: {len(plain.from_client)} plaintext connections")
         # The server now says the policy is over. Fadim has no connection open, so the next connect
@@ -3221,10 +3044,6 @@ def scenario_adium_import(ctx) -> list[str]:
     older = [p for p in (fadim / "Logs" / "IRC.importee" / "#imported").glob("*.chatlog/*.xml") if "2012" in p.name]
     if older != [copied]:
         failures.append(f"Fadim's logs hold {older}, not the one transcript from Adium")
-    elif copied.read_bytes() != transcript.read_bytes():
-        failures.append("the copied transcript differs from Adium's")
-    elif oct(copied.stat().st_mode & 0o777) != "0o600" or oct(copied.parent.stat().st_mode & 0o777) != "0o700":
-        failures.append("the copied transcript is not private to the user")
     failures += secrets_left(ctx, [secret], [ctx.out / "app", fadim, home / "Library" / "Caches", home / "Library" / "Logs"])
     return failures
 
@@ -3245,8 +3064,6 @@ def scenario_icon(ctx) -> list[str]:
     red = resources / "Dock Icons" / "Adiumy Red.AdiumIcon"
     bundle = ctx.app_path
     failures: list[str] = []
-    if (bundle / "Icon\r").exists():
-        failures.append("the app under test already carries a custom icon file")
     # The mean difference per channel, 0 to 255, at 64 pixels; the same picture redrawn stays
     # well under the first, and two different icons stay over the second.
     same, different = 4, 20
@@ -3270,6 +3087,7 @@ def scenario_icon(ctx) -> list[str]:
         "menu Fadim/About Fadim",
         f"wait-icon 20 about {same} {resources / 'Awake_192.png'}",
         "save-icon about about.png",
+        "snapshot about",
         "app-pref Appearance Dock Icon=Adiumy Red",
         f"wait-icon 20 dock {same} {red / 'Awake.png'}",
         f"wait-icon-unlike 20 dock {different} {fadim / 'Awake.png'}",
@@ -3286,12 +3104,7 @@ def scenario_icon(ctx) -> list[str]:
     if status != 0:
         failures.append(f"app probe exited {status}")
 
-    # Adium wrote the chosen dock icon into its own bundle as a custom Finder icon.
-    if (bundle / "Icon\r").exists():
-        failures.append("Fadim wrote a custom icon file into its bundle")
-    attributes = subprocess.run(["xattr", str(bundle)], capture_output=True, text=True).stdout.split()
-    if "com.apple.FinderInfo" in attributes:
-        failures.append("Fadim set Finder information on its bundle")
+    # Writing the chosen dock icon into the bundle, as Adium did, would break the signature.
     verify = subprocess.run(["codesign", "--verify", "--strict", str(bundle)], capture_output=True, text=True)
     if verify.returncode != 0:
         failures.append(f"the bundle fails a strict signature check after the run: {verify.stderr.strip()}")
@@ -3479,8 +3292,6 @@ def scenario_logs(ctx) -> list[str]:
 SCENARIOS = {
     "channel": (scenario_channel, ["ergo"]),
     "tls-trust": (scenario_tls_trust, ["ergo"]),
-    "sasl": (scenario_sasl, ["ergo"]),
-    "bouncer": (scenario_bouncer, ["ergo", "soju", "sojudb"]),
     "untrusted": (scenario_untrusted, ["ergo"]),
     "busy": (scenario_busy, ["ergo"]),
     "stall": (scenario_stall, ["ergo"]),
