@@ -16,12 +16,12 @@ same machine, so they share its cores with Fadim.
 
 | | |
 | --- | --- |
-| Release build from a clean checkout | 119 s, no errors (`make clean && make -j10 release`, commit 79de27b) |
-| Compiler warnings | none apart from three `#warning` notes in Adium's sources |
+| Release build from a clean checkout | 64 s, no errors (`make -j10 release` with no build folder, commit 74a9eae) |
+| Compiler warnings | none apart from two `#warning` notes in Adium's sources |
 | Architectures | every binary is `x86_64 arm64` (`lipo -archs`) |
 | Signature | ad hoc; `codesign --verify --deep --strict` passes |
-| Bundle size | 41.6 MB; Adium 1.5.10.4's `Adium.app` on the same machine is 64 MB |
-| Where the size is | resources 26.7 MB (message styles 3.0 MB, dock icons 1.5 MB, emoticons 1.0 MB, sounds 0.7 MB, 0.5 to 0.6 MB per translation), frameworks 8.0 MB, executable 6.3 MB |
+| Bundle size | 40.8 MB; Adium 1.5.10.4's `Adium.app` on the same machine is 64 MB |
+| Where the size is | resources 26.6 MB (message styles 3.0 MB, dock icons 1.5 MB, emoticons 1.0 MB, sounds 0.7 MB, 0.5 to 0.6 MB per translation), frameworks 7.5 MB, executable 6.1 MB |
 
 The x86_64 half was started under Rosetta (`vmmap` reports `X86-64
 (translated)`) and stayed up with a throwaway home folder; no test ran on it.

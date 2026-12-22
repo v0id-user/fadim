@@ -183,7 +183,7 @@ Measured on the release build; method and details in docs/performance.md.
 
 | Measure | Status | Result |
 | --- | --- | --- |
-| Clean release build | Done | 119 s; 41.6 MB universal bundle, ad hoc signed |
+| Clean release build | Done | 64 s; 40.8 MB universal bundle, ad hoc signed |
 | Cold and warm launch | Done | `perf`: first launch of a newly signed copy 1.36 s; later launches median 0.29 s |
 | Idle CPU and memory | Done | `perf`: 60 s in a channel, 0.27% of one core, Fadim 79.0 MB, WebContent 15.5 MB with the window in front; 0.05% and 55.9 MB with the screen locked |
 | Long idle and sustained activity | Done | `endurance`, 10 minutes each: idle 0.02% to 0.38% of one core, Fadim 68.8 to 78.2 MB; two channels at four lines a second each, 10.2% to 12.1% of one core, Fadim 70.4 to 72.1 MB, every line once and in order |
