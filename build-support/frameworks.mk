@@ -54,7 +54,7 @@ $(OBJ)/AutoHyperlinks/$(OBJ)/gen/AHLinkLexer.o: $(OBJ)/gen/AHLinkLexer.c | heade
 
 # ---- MMTabBarView (BSD) ---------------------------------------------------
 MM_DIR := Frameworks/MMTabBarView
-MMTabBarView_SRCS := $(wildcard $(MM_DIR)/Source/*.m $(MM_DIR)/Source/Styles/*.m $(MM_DIR)/Source/Styles/*/*.m)
+MMTabBarView_SRCS := $(wildcard $(MM_DIR)/Source/*.m $(MM_DIR)/Source/Styles/*.m)
 $(eval $(call FRAMEWORK,MMTabBarView,$(MMTabBarView_SRCS),$(MM_DIR)/Source/MMTabBarView-Prefix.pch,-I$(MM_DIR)/Source,-framework Cocoa -framework QuartzCore,$(ARCFLAGS),$(MM_DIR)/Resources/Info.plist,$(MM_DIR)/Resources,))
 
 # ---- AIUtilities ------------------------------------------------------------
@@ -72,6 +72,6 @@ $(eval $(call FRAMEWORK,Adium,$(Adium_SRCS),Adium.pch,-I$(ADIUMFW_DIR)/Source $(
 # ---- Public headers, staged as <Name/Header.h> ------------------------------
 headers:
 	@build-support/stage-headers.sh $(INC)/AutoHyperlinks $(AH_DIR)/Source
-	@build-support/stage-headers.sh $(INC)/MMTabBarView $(MM_DIR)/Source $(MM_DIR)/Source/Styles $(MM_DIR)/Source/Styles/MojaveTabStyle $(MM_DIR)/Source/Styles/SafariTabStyle $(MM_DIR)/Source/Styles/YosemiteTabStyle
+	@build-support/stage-headers.sh $(INC)/MMTabBarView $(MM_DIR)/Source $(MM_DIR)/Source/Styles
 	@build-support/stage-headers.sh $(INC)/AIUtilities $(AIU_DIR)/Source $(AIU_DIR)/AdiumApplescriptRunner
 	@build-support/stage-headers.sh $(INC)/Adium $(ADIUMFW_DIR)/Source

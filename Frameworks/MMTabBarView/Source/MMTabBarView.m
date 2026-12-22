@@ -14,14 +14,7 @@
 #import <MMTabBarView/MMOverflowPopUpButtonCell.h>
 #import <MMTabBarView/MMRolloverButton.h>
 #import <MMTabBarView/MMTabStyle.h>
-#import <MMTabBarView/MMMetalTabStyle.h>
-#import <MMTabBarView/MMAquaTabStyle.h>
-#import <MMTabBarView/MMUnifiedTabStyle.h>
 #import <MMTabBarView/MMAdiumTabStyle.h>
-#import <MMTabBarView/MMLiveChatTabStyle.h>
-#import <MMTabBarView/MMCardTabStyle.h>
-#import <MMTabBarView/MMSafariTabStyle.h>
-#import <MMTabBarView/MMYosemiteTabStyle.h>
 #import <MMTabBarView/MMTabDragAssistant.h>
 #import <MMTabBarView/MMTabBarController.h>
 #import <MMTabBarView/MMAttachedTabBarButton.h>
@@ -122,7 +115,7 @@ static NSMutableDictionary<NSString*, Class <MMTabStyle>> *registeredStyleClasse
 		// Initialization
 		[self _commonInit];
 
-		_style = [[MMMetalTabStyle alloc] init];
+		_style = [[MMAdiumTabStyle alloc] init];
 
 		[self registerForDraggedTypes:@[AttachedTabBarButtonUTI]];
 
@@ -364,16 +357,7 @@ static NSMutableDictionary<NSString*, Class <MMTabStyle>> *registeredStyleClasse
 #pragma mark Style Class Registry
 
 + (void)registerDefaultTabStyleClasses {
-
-    [self registerTabStyleClass:MMAquaTabStyle.class];
-    [self registerTabStyleClass:MMUnifiedTabStyle.class];
     [self registerTabStyleClass:MMAdiumTabStyle.class];
-    [self registerTabStyleClass:MMMetalTabStyle.class];
-    [self registerTabStyleClass:MMMojaveTabStyle.class];
-    [self registerTabStyleClass:MMCardTabStyle.class];
-    [self registerTabStyleClass:MMLiveChatTabStyle.class];
-    [self registerTabStyleClass:MMSafariTabStyle.class];
-    [self registerTabStyleClass:MMYosemiteTabStyle.class];
 }
 
 + (void)registerTabStyleClass:(Class <MMTabStyle>)aStyleClass {
@@ -2181,7 +2165,7 @@ static NSMutableDictionary<NSString*, Class <MMTabStyle>> *registeredStyleClasse
 		}
 
 		if (_style == nil) {
-			_style = [[MMMetalTabStyle alloc] init];
+			_style = [[MMAdiumTabStyle alloc] init];
 		}
 	}
 
