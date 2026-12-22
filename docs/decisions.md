@@ -193,6 +193,8 @@ releases are published on the repository.
   away from personal data it does not need.
 - **The Invisible status and contact authorization requests.** IRC has neither:
   Invisible only set an away message reading "Invisible".
+- **Blocking and Privacy Settings.** They edited a list the service keeps, and
+  Fadim's IRC accounts have none.
 - **An STS preload list.** Fadim learns STS policies from servers; it ships none,
   so it makes no promise about servers it has never connected to.
 

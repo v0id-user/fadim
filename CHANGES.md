@@ -18,6 +18,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
 - Contact authorization requests (IRC has none)
 - The Invisible status: IRC cannot hide that you are online, and choosing it
   only set an away message reading "Invisible"
+- Blocking and the Privacy Settings window: IRC accounts have no block list, so
+  they did nothing. Block Group asked for confirmation and then blocked no one
 - Menu items for updates, donations, forums and feedback
 
 ## New
