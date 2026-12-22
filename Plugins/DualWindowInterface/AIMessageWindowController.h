@@ -31,7 +31,6 @@ typedef enum
 @class AIMessageSendingTextView, AIMessageTabViewItem, AIMessageViewController, AIDualWindowInterfacePlugin, AIMessageTabSplitView;
 @class MMTabBarView, MMAdiumTabStyle;
 @class AIChat;
-@protocol AIFlexibleToolbarItemDelegate;
 
 @interface AIMessageWindowController : AIWindowController <NSToolbarDelegate, NSSplitViewDelegate> {
 	IBOutlet	NSTabView			*tabView_messages;

@@ -266,24 +266,6 @@ NSInteger categorySort(id categoryA, id categoryB, void * context)
 			[NSBundle loadNibNamed:@"XtraInfoView" owner:self];
 		else {
 			[NSBundle loadNibNamed:@"XtraPreviewImageView" owner:self];
-			/*	NSString * xtraType = [xtra type];
-			
-			if ([xtraType isEqualToString:AIXtraTypeEmoticons])
-			[NSBundle loadNibNamed:@"EmoticonPreviewView" owner:self];
-			else if ([xtraType isEqualToString:AIXtraTypeDockIcon])
-			[NSBundle loadNibNamed:@"DockIconPreviewView" owner:self];
-			else if ([xtraType isEqualToString:AIXtraTypeMessageStyle])
-			[NSBundle loadNibNamed:@"WebkitMessageStylePreviewView" owner:self];
-			else if ([xtraType isEqualToString:AIXtraTypeStatusIcons]) {
-				[NSBundle loadNibNamed:@"StatusIconPreviewView" owner:self];
-			}
-			else if ([xtraType isEqualToString:AIXtraTypeServiceIcons]) {
-				[NSBundle loadNibNamed:@"ServiceIconPreviewView" owner:self];
-			}
-			else { //catchall behavior is to just show the readme
-				[NSBundle loadNibNamed:@"XtraInfoView" owner:self];
-				[showInfoControl setHidden:YES];
-			}*/
 		}
 		if (previewController/* && previewContainerView*/) {
 			NSView *pv = [previewController previewView];
