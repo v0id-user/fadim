@@ -432,7 +432,6 @@
 	[menuItem_close setTitle:AILocalizedString(@"Close Window","Title for the close window menu item")];
 	[menuItem_closeChat setTitle:AILocalizedString(@"Close Chat","Title for the close chat menu item")];
 	[menuItem_closeAllChats setTitle:AILocalizedString(@"Close All Chats","Title for the close all chats menu item")];
-	[menuItem_saveAs setTitle:[AILocalizedString(@"Save As",nil) stringByAppendingEllipsis]];
 	[menuItem_print setTitle:[AILocalizedString(@"Print",nil) stringByAppendingEllipsis]];
 
 	//Edit menu
@@ -491,8 +490,8 @@
 	[menuItem_reportABug setTitle:AILocalizedString(@"Report a Bug",nil)];
 
 	/* Fadim has no updater, takes no donations and has no forum; Contribute and Send Feedback
-	 * repeated Contributing to Fadim and Report a Bug. */
-	for (NSMenuItem *item in @[menuItem_checkForUpdates, menuItem_donate, menuItem_contribute, menuItem_sendFeedback, menuItem_adiumForums]) {
+	 * repeated Contributing to Fadim and Report a Bug. Nothing ever answered Save As. */
+	for (NSMenuItem *item in @[menuItem_checkForUpdates, menuItem_donate, menuItem_contribute, menuItem_sendFeedback, menuItem_adiumForums, menuItem_saveAs]) {
 		NSMenu *menu = item.menu;
 		[menu removeItem:item];
 		// Drop separators left leading, trailing or doubled.

@@ -22,7 +22,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
   they did nothing. Block Group asked for confirmation and then blocked no one
 - Idle time, sign-on time, client and server-side name in contact tooltips, which
   IRC accounts never filled in. WHOIS still shows idle time in the chat
-- Menu items for updates, donations, forums and feedback
+- Menu items for updates, donations, forums and feedback, and File > Save As…,
+  which nothing ever answered
 
 ## New
 
