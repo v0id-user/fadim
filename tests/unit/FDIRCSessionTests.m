@@ -184,7 +184,6 @@ FD_TEST(authenticatesWithSASLPlain)
 	[session handleLine:@":srv 900 me me!me@h account :You are now logged in"];
 	[session handleLine:@":srv 903 me :SASL authentication successful"];
 	FDExpectEqualObjects(recorder.sent.lastObject, @"CAP END");
-	FDExpectEqualObjects(session.ownAccount, @"account");
 }
 
 FD_TEST(failedSASLDisconnectsWithAuthenticationError)
@@ -491,6 +490,15 @@ FD_TEST(bouncerReplayWithoutBatchIsHistory)
 	NSString *old = [FDIRCMessage serverTimeFromDate:[NSDate dateWithTimeIntervalSinceNow:-3600]];
 	[session handleLine:[NSString stringWithFormat:@"@time=%@ :alice!a@h PRIVMSG #fadim :from the buffer", old]];
 	FDExpect(recorder.messages.lastObject.isHistory);
+}
+
+FD_TEST(historyIsNotAskedOfAServerWithoutIt)
+{
+	FDRecorder *recorder = [[FDRecorder alloc] init];
+	FDIRCSession *session = RegisterSession(recorder, @"batch server-time");
+	[session handleLine:@":me!me@h JOIN #fadim"];
+	[session handleLine:@":srv 366 me #fadim :End of NAMES"];
+	for (NSString *line in recorder.sent) FDExpect(![line hasPrefix:@"CHATHISTORY"] && ![line hasPrefix:@"PRIVMSG"]);
 }
 
 FD_TEST(zncPlaybackIsUsedOnlyWithoutChathistory)

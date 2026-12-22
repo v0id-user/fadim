@@ -454,8 +454,7 @@ static void FDSetPreference(WKPreferences *preferences, NSString *selectorName, 
 	return [[_marks valueForKey:@"y"] sortedArrayUsingSelector:@selector(compare:)];
 }
 
-/// Where the reader is, as JVMarkedScroller measured it: the mark last jumped to, or the scroller's
-/// proportion of the whole page.
+/// Where the reader is: the mark last jumped to, or the scroller's proportion of the whole page.
 - (CGFloat)currentPosition
 {
 	for (NSDictionary *mark in _marks)

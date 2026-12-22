@@ -205,7 +205,6 @@ typedef NS_ENUM(NSInteger, FDIRCEventType) {
 /// ISUPPORT tokens from 005, upper-case keys.
 @property (nonatomic, readonly) NSDictionary<NSString *, NSString *> *isupport;
 @property (nonatomic, readonly) NSDictionary<NSString *, FDIRCChannel *> *channels;
-@property (nonatomic, readonly, nullable) NSString *ownAccount;
 @property (nonatomic, readonly, nullable) NSString *awayMessage;
 
 - (void)connect;

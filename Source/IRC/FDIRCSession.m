@@ -139,7 +139,6 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 @property (nonatomic, readwrite) BOOL registered;
 @property (nonatomic, readwrite) NSString *nickname;
 @property (nonatomic, readwrite, nullable) NSString *serverName;
-@property (nonatomic, readwrite, nullable) NSString *ownAccount;
 @property (nonatomic, readwrite, nullable) NSString *awayMessage;
 @end
 
@@ -1647,7 +1646,6 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	NSString *nick = message.sourceNick;
 	NSString *account = [message paramAtIndex:0];
 	if (!nick) return;
-	if ([self isOwnNick:nick]) self.ownAccount = [account isEqualToString:@"*"] ? nil : account;
 	[self updateMembersForNick:nick block:^(FDIRCMember *member) { member.account = [account isEqualToString:@"*"] ? nil : account; }];
 	[self emitMemberChange:nick];
 }
@@ -1783,11 +1781,7 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 				return;
 			}
 			break;
-		case 900: {
-			NSString *account = params.count > 2 ? params[2] : nil;
-			if (account.length) self.ownAccount = account;
-			return;
-		}
+		case 900: return; // logged in; 903 says SASL is done
 		case 903: case 907: [self saslSucceeded]; return;
 		case 902: case 904: case 905: case 906: case 908:
 			if (_saslState == FDSASLInProgress) {
