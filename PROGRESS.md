@@ -42,7 +42,7 @@ Open work:
 | One build command from a clean checkout | Done | `make`; no Xcode needed (`build-support/`) |
 | Native arm64 | Done | `make` builds the native architecture; `lipo -archs` on the debug app shows `arm64` |
 | Universal release build | Done | `make release`; `lipo -archs` shows `x86_64 arm64`; every scenario passes on it |
-| No compiler warnings of Fadim's making | Done | a clean build prints only the three `#warning` notes left in Adium's sources (commits deedc62, 79de27b) |
+| No compiler warnings of Fadim's making | Done | a clean build prints only the two `#warning` notes left in Adium's sources (commits deedc62, 79de27b) |
 | No Electron, no web runtime | Done | AppKit and the system WebKit only |
 | No private API where public API does the job | Done | AppleScript `make` uses `objectSpecifierWithDescriptor:` (commit d66748d), checked by `channel` |
 | CI | Done | `.github/workflows/ci.yml` builds the Debug app and the universal Release app, and runs the unit tests and every scenario on each, with every server required (`FADIM_REQUIRE_SERVERS=1`), on a macOS Intel runner for each push |
