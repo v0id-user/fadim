@@ -10,7 +10,9 @@ permissions:
 jobs:
   build-and-test:
     name: build and test (${{ matrix.config }})
-    runs-on: macos-15
+    # An Intel Mac: GitHub is short of ARM ones and cancels jobs that wait 15 minutes for one
+    # (actions/runner-images#15291). It also runs the Intel half of the universal app.
+    runs-on: macos-15-intel
     timeout-minutes: 40
     strategy:
       fail-fast: false
