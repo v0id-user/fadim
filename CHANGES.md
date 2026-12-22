@@ -20,6 +20,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
   only set an away message reading "Invisible"
 - Blocking and the Privacy Settings window: IRC accounts have no block list, so
   they did nothing. Block Group asked for confirmation and then blocked no one
+- Idle time, sign-on time, client and server-side name in contact tooltips, which
+  IRC accounts never filled in. WHOIS still shows idle time in the chat
 - Menu items for updates, donations, forums and feedback
 
 ## New
