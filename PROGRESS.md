@@ -17,7 +17,7 @@ tests/README.md); unit test names to `tests/unit/`.
 
 ```bash
 make                       # build/Debug/Fadim.app
-make unit-test             # 82 tests
+make unit-test             # 80 tests
 make irc-test              # 21 scenarios; needs ergo, soju and ZNC (tests/README.md)
 make release               # build/Release/Fadim.app, universal
 make CONFIG=Release irc-test
@@ -205,4 +205,4 @@ Measured on the release build; method and details in docs/performance.md.
 - The compiled nibs cannot be rebuilt without Xcode. Change them in code where
   possible; docs/dependencies.md lists them.
 - Integration runs share the test copy's preferences: run one at a time.
-- `UnitTests/` and `ChangeLogs/` are Adium's and are not built or used.
+- `ChangeLogs/` is Adium's and is not built or used.

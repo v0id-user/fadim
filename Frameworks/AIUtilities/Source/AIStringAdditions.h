@@ -53,7 +53,6 @@
  */
 - (NSString *)stringByUnescapingFromXMLWithEntities:(NSDictionary *)entities;
 
-- (NSString *)stringByEscapingForShell;
 - (NSString *)stringByEscapingForRegexp;
 
 //- (BOOL)isURLEncoded;
@@ -95,23 +94,6 @@
  */
 - (NSRange) rangeOfLineBreakCharacterInRange:(NSRange)range;
 /*!
- * @brief Finds a line-breaking character in the latter portion of a string.
- *
- * A line-breaking character is any of LF (U+000A), FF (U+000C), CR (U+000D),
- * NEXT LINE (U+0085), LINE SEPARATOR (U+2028), or PARAGRAPH SEPARATOR (U+2029).
- *
- * @par
- * If this method detects a CRLF sequence, it will turn the range covering both characters. For all other line breaks, the range it returns has length 1.
- *
- * @par
- * This method will look for the character within the range { startIdx, length - startIdx }.
- *
- * @param startIdx The index (within the receiver) from which you want to start looking for a line-break character.
- * @throws NSRangeException \a startIdx lies outside the receiver's bounds.
- * @result The range of the line break, or { NSNotFound, 0 } if no line-breaking character is present within the substring.
- */
-- (NSRange) rangeOfLineBreakCharacterFromIndex:(NSUInteger)startIdx;
-/*!
  * @brief Finds a line-breaking character within a string.
  *
  * A line-breaking character is any of LF (U+000A), FF (U+000C), CR (U+000D),
@@ -126,9 +108,8 @@
 
 //If you provide a separator object, it will be recorded in the array whenever a newline is encountered.
 //Newline is any of CR, LF, CRLF, LINE SEPARATOR, or PARAGRAPH SEPARATOR.
-//If you do not provide a separator object (pass nil or use the other method), separators are not recorded; you get only the lines, with nothing between them.
+//If you do not provide a separator object (pass nil), separators are not recorded; you get only the lines, with nothing between them.
 - (NSArray *)allLinesWithSeparator:(NSObject *)separatorObj;
-- (NSArray *)allLines;
 
 - (BOOL) isCaseInsensitivelyEqualToString:(NSString *)other;
 

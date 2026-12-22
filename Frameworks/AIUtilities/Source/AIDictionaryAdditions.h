@@ -21,8 +21,6 @@
 - (BOOL)writeToPath:(NSString *)path withName:(NSString *)name;
 - (void)asyncWriteToPath:(NSString *)path withName:(NSString *)name;
 
-- (NSDictionary *)dictionaryByTranslating:(NSDictionary *)translation adding:(NSDictionary *)addition removing:(NSSet *)removal;
-
 - (NSSet *)allKeysSet;
 - (NSMutableSet *)allKeysMutableSet;
 
@@ -46,8 +44,6 @@
 @interface NSMutableDictionary (AIDictionaryAdditions)
 
 + (NSMutableDictionary *)dictionaryAtPath:(NSString *)path withName:(NSString *)name create:(BOOL)create;
-
-- (void)translate:(NSDictionary *)translation add:(NSDictionary *)addition remove:(NSSet *)removal;
 
 - (void)intersectSetOfKeys:(NSSet *)keys;
 - (void)minusSetOfKeys:(NSSet *)keys;

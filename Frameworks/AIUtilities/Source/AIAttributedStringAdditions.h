@@ -195,15 +195,6 @@ extern NSString *AIFontStyleAttributeName;
 /*!
  * @brief Generate an NSAttributedString without links
  *
- * This method replaces each link from the receiver with “title (URI)” in the result.
- *
- * @return An autoreleased copy of the receiver with each link expanded to the title followed by its URI.
- */
-- (NSAttributedString *)attributedStringByConvertingLinksToStrings;
-
-/*!
- * @brief Generate an NSAttributedString without links
- *
  * This method replaces each link from the receiver with its URI in the result.
  *
  * @return An autoreleased copy of the receiver with each link expanded to its URI.
@@ -233,17 +224,5 @@ extern NSString *AIFontStyleAttributeName;
  *	@return	An autoreleased \c NSAttributedString.
  */
 + (NSAttributedString *)attributedStringWithLinkLabel:(NSString *)inString linkDestination:(id)inLink;
-
-/*!	@brief	Create a new NSAttributedString containing a hyperlink.
- *
- *	@par	It is legal, though insensible, to pass an empty \a linkRange.
- *
- *	@param	inString	The string that will contain the hot text.
- *	@param	linkRange	The range defining the substring of \a inString to linkify.
- *	@param	link	An NSURL or NSString representing an absolute URL. This method will convert the object to an NSURL if necessary.
- *	@throws	NSInvalidArgumentException	\a inString or \a link is \c nil, or \a linkRange falls outside the extent of \a inString.
- *	@return	An autoreleased \c NSAttributedString.
- */
-+ (NSAttributedString *)attributedStringWithString:(NSString *)inString linkRange:(NSRange)linkRange linkDestination:(id)inLink;
 
 @end

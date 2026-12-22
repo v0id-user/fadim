@@ -555,89 +555,6 @@ enum {
 
 #ifndef BSD_LICENSE_ONLY
 
-- (NSString *)stringByEscapingForShell
-{
-	NSUInteger myLength = [self length];
-	unichar *myBuf = malloc(sizeof(unichar) * myLength);
-	if (!myBuf) return nil;
-	[self getCharacters:myBuf];
-	const unichar *myBufPtr = myBuf;
-
-	size_t buflen = 0;
-	unichar *buf = NULL;
-
-	const size_t buflenIncrement = getpagesize() / sizeof(unichar);
-
-	/*the boundary guard happens everywhere that i increases, and MUST happen
-	 *	at the beginning of the loop.
-	 *
-	 *initialising buflen to 0 and buf to NULL as we have done above means that
-	 *	realloc will act as malloc:
-	 *	-	i is 0 at the beginning of the loop
-	 *	-	so is buflen
-	 *	-	and buf is NULL
-	 *	-	realloc(NULL, ...) == malloc(...)
-	 *
-	 *oh, and 'SBEFS' stands for String By Escaping For Shell
-	 *	(the name of this method).
-	 */
-#define SBEFS_BOUNDARY_GUARD \
-	do { \
-		if (i == buflen) { \
-			buf = realloc(buf, sizeof(unichar) * (buflen += buflenIncrement)); \
-			if (!buf) { \
-				NSLog(@"in stringByEscapingForShell: could not allocate %lu bytes", (unsigned long)(sizeof(unichar) * buflen)); \
-				free(myBuf); \
-				return nil; \
-			} \
-		} \
-	} while (0)
-
-	unsigned i = 0;
-	for (; myLength--; ++i) {
-		SBEFS_BOUNDARY_GUARD;
-
-		if (characterNature[*myBufPtr] & whitespaceNature) {
-			//escape this character using a named escape
-			static unichar escapeNames[] = {
-				0, 0, 0, 0, 0, 0, 0,
-				'a', //0x07 BEL: '\a' 
-				0,
-				't', //0x09 HT: '\t'
-				'n', //0x0a LF: '\n'
-				'v', //0x0b VT: '\v'
-				'f', //0x0c FF: '\f'
-				'r', //0x0d CR: '\r'
-				0, 0, //0x0e-0x0f
-				0, 0, 0, 0,  0, 0, 0, 0, //0x10-0x17
-				0, 0, 0, 0,  0, 0, 0, 0, //0x18-0x1f
-				' ', //0x20 SP: '\ '
-			};
-			buf[i++] = '\\';
-			SBEFS_BOUNDARY_GUARD;
-			buf[i] = escapeNames[*myBufPtr];
-		} else {
-			if (characterNature[*myBufPtr] & shellUnsafeNature) {
-				//escape this character
-				buf[i++] = '\\';
-				SBEFS_BOUNDARY_GUARD;
-			}
-
-			buf[i] = *myBufPtr;
-		}
-		++myBufPtr;
-	}
-
-#undef SBEFS_BOUNDARY_GUARD
-
-	free(myBuf);
-
-	NSString *result = [NSString stringWithCharacters:buf length:i];
-	free(buf);
-
-	return result;
-}
-
 - (NSString *)stringByEscapingForRegexp
 {
 	NSUInteger myLength = [self length];
@@ -808,22 +725,6 @@ return nil; \
 	return lineBreakRange;
 }
 
-- (NSRange) rangeOfLineBreakCharacterFromIndex:(NSUInteger)startIdx
-{
-	NSRange searchRange = { .location = startIdx, .length = [self length] };
-
-	//Subtract the start index from our length, but don't subtract if the location is greater than the length, since that will be an exception either way.
-	if (searchRange.location <= searchRange.length) {
-		searchRange.length -= searchRange.location;
-	}
-	//Make sure we search at least one character, even if it's past the end of the string (in which case we'll raise an exception, which we want to do).
-	if (searchRange.length == 0)
-		searchRange.length = 1;
-	//We don't need to throw the exception ourselves because rangeOfCharacterFromSet: will do that for us.
-
-	return [self rangeOfLineBreakCharacterInRange:searchRange];
-}
-
 - (NSRange) rangeOfLineBreakCharacter
 {
 	return [self rangeOfLineBreakCharacterInRange:NSMakeRange(0U, [self length])];
@@ -853,10 +754,6 @@ return nil; \
 	[lines addObject:[self substringWithRange:substringRange]];
 
 	return [NSArray arrayWithArray:lines];
-}
-- (NSArray *)allLines
-{
-	return [self allLinesWithSeparator:nil];
 }
 
 #endif //ndef BSD_LICENSE_ONLY

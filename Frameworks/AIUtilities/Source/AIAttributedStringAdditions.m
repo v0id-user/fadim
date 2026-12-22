@@ -425,22 +425,6 @@ NSString *AIFontStyleAttributeName  = @"AIFontStyle";
 	return [[[NSAttributedString alloc] initWithString:inString] autorelease];
 }
 
-+ (NSAttributedString *)attributedStringWithString:(NSString *)inString linkRange:(NSRange)linkRange linkDestination:(id)inLink
-{
-    NSParameterAssert(inString != nil);
-
-    if ([inLink isKindOfClass:[NSString class]]) {
-        inLink = [NSURL URLWithString:inLink];
-    }
-    NSParameterAssert(inLink != nil);
-    NSParameterAssert([inLink isKindOfClass:[NSURL class]]);
-
-    NSMutableAttributedString *attributedString = [[[NSMutableAttributedString alloc] initWithString:inString] autorelease];
-    //Throws NSInvalidArgumentException if the range is out-of-range.
-    [attributedString addAttribute:NSLinkAttributeName value:inLink range:linkRange];
-
-    return attributedString;
-}
 + (NSAttributedString *)attributedStringWithLinkLabel:(NSString *)inString linkDestination:(id)inLink
 {
     NSParameterAssert(inString != nil);
@@ -543,7 +527,7 @@ NSString *AIFontStyleAttributeName  = @"AIFontStyle";
 	return [self attributedStringByConvertingAttachmentsToStrings];
 }
 
-- (NSAttributedString *)attributedStringByConvertingLinksToStringsWithTitles:(BOOL)includeTitles
+- (NSAttributedString *)attributedStringByConvertingLinksToURLStrings
 {
 	NSMutableAttributedString	*newAttributedString = nil;
 	NSUInteger					length = [self length];
@@ -570,8 +554,6 @@ NSString *AIFontStyleAttributeName  = @"AIFontStyle";
 				if ([originalTitle caseInsensitiveCompare:absoluteString] == NSOrderedSame) {
 					replacementString = originalTitle;
 
-				} else if (includeTitles) {
-					replacementString = [NSString stringWithFormat:@"%@ (%@)", originalTitle, absoluteString];
 				} else {
 					replacementString = absoluteString;
 				}
@@ -592,15 +574,6 @@ NSString *AIFontStyleAttributeName  = @"AIFontStyle";
 	}
 
 	return (newAttributedString ? newAttributedString : [[self copy] autorelease]);
-}
-
-- (NSAttributedString *)attributedStringByConvertingLinksToStrings
-{
-	return [self attributedStringByConvertingLinksToStringsWithTitles:YES];
-}
-- (NSAttributedString *)attributedStringByConvertingLinksToURLStrings
-{
-	return [self attributedStringByConvertingLinksToStringsWithTitles:NO];
 }
 
 - (NSAttributedString *)stringByAddingFormattingForLinks

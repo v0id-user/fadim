@@ -127,25 +127,6 @@ return validated;
     }];
 }
 
-- (NSDictionary *)dictionaryByTranslating:(NSDictionary *)translation adding:(NSDictionary *)addition removing:(NSSet *)removal
-{
-	NSDictionary *result;
-
-	//only do work if we have work to do.
-	if (translation || addition || removal) {
-		NSMutableDictionary *mutable = [self mutableCopy];
-
-		[mutable translate:translation add:addition remove:removal];
-
-		result = [[self class] dictionaryWithDictionary:mutable];
-		[mutable release];
-	} else {
-		result = [[self retain] autorelease];
-	}
-
-	return result;
-}
-
 - (NSSet *)allKeysSet {
 	return [NSSet setWithArray:[self allKeys]];
 }
@@ -258,34 +239,6 @@ return validated;
     return dictionary;
 }
 
-
-- (void)translate:(NSDictionary *)translation add:(NSDictionary *)addition remove:(NSSet *)removal
-{
-	//only do work if we have work to do.
-	if (translation || addition || removal) {
-		NSDictionary *selfCopy = [self copy];
-
-		for (NSString *key in selfCopy) {
-			NSString *newKey = [translation objectForKey:key];
-			if (newKey) {
-				[self setObject:[selfCopy objectForKey:key] forKey:newKey];
-			}
-
-			if (removal && [removal containsObject:key]) {
-				[self removeObjectForKey:key];
-			}
-		}
-
-		[selfCopy release];
-
-		//Add items that aren't in the removal set.
-		for (NSString *key in addition) {
-			if (!(removal && [removal containsObject:key])) {
-				[self setObject:[addition objectForKey:key] forKey:key];
-			}
-		}
-	}
-}
 
 - (void)intersectSetOfKeys:(NSSet *)keys
 {

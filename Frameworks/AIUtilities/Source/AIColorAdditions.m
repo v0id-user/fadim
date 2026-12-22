@@ -409,55 +409,6 @@ scanFailed:
 	return nil;
 }
 
-- (NSColor *)representedColorWithAlpha:(CGFloat)alpha
-{
-	//this is the same as above, but the alpha component is overridden.
-
-  NSUInteger	r, g, b;
-
-	const char *selfUTF8 = [self UTF8String];
-	
-	//format: r,g,b
-	//all components are decimal numbers 0..255.
-	if (!isdigit(*selfUTF8)) goto scanFailed;
-	r = strtoul(selfUTF8, (char **)&selfUTF8, /*base*/ 10);
-
-	if (*selfUTF8 != ',') goto scanFailed;
-	++selfUTF8;
-
-	if (!isdigit(*selfUTF8)) goto scanFailed;
-	g = strtoul(selfUTF8, (char **)&selfUTF8, /*base*/ 10);
-
-	if (*selfUTF8 != ',') goto scanFailed;
-	++selfUTF8;
-
-	if (!isdigit(*selfUTF8)) goto scanFailed;
-	b = strtoul(selfUTF8, (char **)&selfUTF8, /*base*/ 10);
-
-    return [NSColor colorWithCalibratedRed:(r/255) green:(g/255) blue:(b/255) alpha:alpha];
-scanFailed:
-	return nil;
-}
-
-@end
-
-@implementation NSColor (AIColorAdditions_RandomColor)
-
-+ (NSColor *)randomColor
-{
-	return [NSColor colorWithCalibratedRed:(arc4random() % 65536) / 65536.0f
-	                                 green:(arc4random() % 65536) / 65536.0f
-	                                  blue:(arc4random() % 65536) / 65536.0f
-	                                 alpha:1.0f];
-}
-+ (NSColor *)randomColorWithAlpha
-{
-	return [NSColor colorWithCalibratedRed:(arc4random() % 65536) / 65536.0f
-	                                 green:(arc4random() % 65536) / 65536.0f
-	                                  blue:(arc4random() % 65536) / 65536.0f
-	                                 alpha:(arc4random() % 65536) / 65536.0f];
-}
-
 @end
 
 @implementation NSColor (AIColorAdditions_HTMLSVGCSSColors)

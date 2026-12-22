@@ -232,44 +232,6 @@ char intToHex(NSInteger digit);
  *	@return	A color in the calibrated RGB color space, or \c nil.
  */
 - (NSColor *)representedColor;
-/*!	@brief	Interprets a series of three or four decimal numbers as an RGB color, and overrides the alpha component.
- *
- *	@par	The numbers must be separated by commas, and must range from 0 to 255, inclusive. Their order is red, green, blue, alpha.
- *
- *	@par	Unlike <code>-representedColor</code>, this method forces a specific alpha value in the returned color, ignoring (if it's present) the fourth value in the receiver.
- *
- *	@par	The numbers must be separated by commas, and must range from 0 to 255, inclusive.
- *
- *	@par	This method returns \c nil if the string does not contain exactly three or four numbers, or has anything before or after the numbers (except that whitespace before the first number is skipped).
- *
- *	@par	To create a string suitable for sending this message to, call <code>-[NSColor(AIColorAdditions) stringRepresentation].
- *
- *	@return	A color in the calibrated-RGB color space, or \c nil.
- */
-- (NSColor *)representedColorWithAlpha:(CGFloat)alpha;
-
-@end
-
-@interface NSColor (AIColorAdditions_RandomColor)
-
-/*!	@brief	Return a color with random red, green, and blue, with its alpha component set to 1.
- *
- *	@par	You do not need to seed a PRNG before calling this method.
- *
- *	@par	If you want the alpha to be random as well, use <code>+randomColorWithAlpha</code> instead.
- *
- *	@return	A random color in the calibrated-RGB color space.
- */
-+ (NSColor *)randomColor;
-/*!	@brief	Return a color with random red, green, blue, and alpha.
- *
- *	@par	You do not need to seed a PRNG before calling this method.
- *
- *	@par	If you want the alpha to always be 1 as well, use <code>+randomColor</code> instead. You can change the alpha to another static value using <code>-[NSColor colorWithAlphaComponent:]</code>.
- *
- *	@return	A random color in the calibrated-RGB color space.
- */
-+ (NSColor *)randomColorWithAlpha;
 
 @end
 
