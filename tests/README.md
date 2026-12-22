@@ -8,7 +8,7 @@ Two kinds of test, both run from the repository root.
 make unit-test
 ```
 
-82 tests of the code that needs no network and no window. The IRC engine in
+80 tests of the code that needs no network and no window. The IRC engine in
 `Source/IRC`: message parsing and serialization, IRC formatting codes, `irc://`
 links, capability negotiation (with servers that do not know CAP or refuse every
 capability), SASL and its failures, STS policies, passwords to services hidden

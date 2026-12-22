@@ -31,7 +31,9 @@ static NSDictionary<NSString *, Class> *FDAdiumImportedPreferences(void)
 	};
 }
 
-BOOL FDAdiumImportCommandSendsPassword(NSString *command)
+/// Whether a connect command, as typed in an account's settings, sends a password: an IDENTIFY or
+/// the like to a network service, or PASS, OPER or AUTHENTICATE sent as they are.
+static BOOL FDAdiumImportCommandSendsPassword(NSString *command)
 {
 	NSString *line = [command stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
 	if ([line hasPrefix:@"/"]) line = [line substringFromIndex:1];

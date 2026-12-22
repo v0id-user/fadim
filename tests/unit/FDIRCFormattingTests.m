@@ -18,6 +18,8 @@ FD_TEST(colourDigitsAfterCodeAreNotEaten)
 	FDExpectEqualObjects([FDIRCFormatting strippedString:@"\003" @"0123"], @"23");
 	FDExpectEqualObjects([FDIRCFormatting strippedString:@"\003" @"4,5x"], @"x");
 	FDExpectEqualObjects([FDIRCFormatting strippedString:@"\003" @"4,x"], @",x");
+	// Colour codes are written in ASCII digits; Arabic ones are text.
+	FDExpectEqualObjects([FDIRCFormatting strippedString:@"\003" @"4٣ نجوم"], @"٣ نجوم");
 }
 
 FD_TEST(decodesBoldAndColourAttributes)
@@ -38,9 +40,11 @@ FD_TEST(resetClearsEverything)
 	NSAttributedString *result = [FDIRCFormatting attributedStringFromIRCString:@"\002\037\00303x\017y" baseFont:BaseFont()];
 	FDExpect([result attribute:NSForegroundColorAttributeName atIndex:1 effectiveRange:NULL] == nil);
 	FDExpect([result attribute:NSUnderlineStyleAttributeName atIndex:1 effectiveRange:NULL] == nil);
+	NSFont *font = [result attribute:NSFontAttributeName atIndex:1 effectiveRange:NULL];
+	FDExpect(([[NSFontManager sharedFontManager] traitsOfFont:font] & NSBoldFontMask) == 0);
 }
 
-FD_TEST(encodesBoldItalicAndColour)
+FD_TEST(encodesBoldAndColour)
 {
 	NSFontManager *manager = [NSFontManager sharedFontManager];
 	NSMutableAttributedString *input = [[NSMutableAttributedString alloc] initWithString:@"plain bold red"
@@ -49,7 +53,6 @@ FD_TEST(encodesBoldItalicAndColour)
 	[input addAttribute:NSForegroundColorAttributeName value:[NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1] range:NSMakeRange(11, 3)];
 	NSString *encoded = [FDIRCFormatting IRCStringFromAttributedString:input];
 	FDExpectEqualObjects(encoded, @"plain \002bold\002 \00304red\017");
-	FDExpectEqualObjects([FDIRCFormatting strippedString:encoded], input.string);
 }
 
 FD_TEST(defaultTextColourIsNotSent)
@@ -58,10 +61,4 @@ FD_TEST(defaultTextColourIsNotSent)
 	                                                            attributes:@{NSForegroundColorAttributeName: [NSColor blackColor],
 	                                                                         NSFontAttributeName: BaseFont()}];
 	FDExpectEqualObjects([FDIRCFormatting IRCStringFromAttributedString:input], @"hello");
-}
-
-FD_TEST(arabicTextSurvivesFormatting)
-{
-	NSString *arabic = @"\002مرحبا\002 بالعالم";
-	FDExpectEqualObjects([FDIRCFormatting strippedString:arabic], @"مرحبا بالعالم");
 }

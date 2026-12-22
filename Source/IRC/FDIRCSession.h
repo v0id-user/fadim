@@ -244,9 +244,6 @@ typedef NS_ENUM(NSInteger, FDIRCEventType) {
 - (void)monitorNicks:(NSArray<NSString *> *)nicks;
 - (void)unmonitorNicks:(NSArray<NSString *> *)nicks;
 
-/// Split text into pieces that fit one PRIVMSG to target. Exposed for tests.
-- (NSArray<NSString *> *)splitText:(NSString *)text forCommand:(NSString *)command target:(NSString *)target;
-
 /// Feed a line as if it came from the server. For tests.
 - (void)handleLine:(NSString *)line;
 

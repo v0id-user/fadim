@@ -61,8 +61,4 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-/// Whether a connect command, as typed in an account's settings, sends a password: an IDENTIFY or
-/// the like to a network service, or PASS, OPER or AUTHENTICATE sent as they are.
-FOUNDATION_EXPORT BOOL FDAdiumImportCommandSendsPassword(NSString *command);
-
 NS_ASSUME_NONNULL_END

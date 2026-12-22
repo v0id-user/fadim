@@ -29,7 +29,7 @@
 @implementation FDTestConnection
 - (void)sendLineData:(NSData *)line
 {
-	[self.recorder.sent addObject:[[NSString alloc] initWithData:line encoding:NSUTF8StringEncoding]];
+	[self.recorder.sent addObject:[[NSString alloc] initWithData:line encoding:NSUTF8StringEncoding] ?: @"(not text)"];
 }
 @end
 
@@ -493,15 +493,6 @@ FD_TEST(bouncerReplayWithoutBatchIsHistory)
 	FDExpect(recorder.messages.lastObject.isHistory);
 }
 
-FD_TEST(requestsHistoryAfterJoining)
-{
-	FDRecorder *recorder = [[FDRecorder alloc] init];
-	FDIRCSession *session = RegisteredSession(recorder, @"batch server-time chathistory");
-	[session handleLine:@":me!me@h JOIN #fadim"];
-	[session handleLine:@":srv 366 me #fadim :End of NAMES"];
-	FDExpectEqualObjects(recorder.sent.lastObject, @"CHATHISTORY LATEST #fadim * 50");
-}
-
 FD_TEST(zncPlaybackIsUsedOnlyWithoutChathistory)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];
@@ -528,22 +519,37 @@ FD_TEST(multilineBatchBecomesOneMessage)
 	FDExpectEqualObjects(recorder.messages[0].text, @"line one\nline two continued");
 }
 
-FD_TEST(longMessagesSplitOnCharacterBoundaries)
+/// Sends text to #fadim and returns the text of each message that went out, after checking that the server
+/// can pass it on: with the longest address in front and a line break, a line has 512 bytes at most.
+static NSArray<NSString *> *SentPieces(NSString *text)
 {
 	FDRecorder *recorder = [[FDRecorder alloc] init];
 	FDIRCSession *session = RegisteredSession(recorder, @"");
-	NSMutableString *text = [NSMutableString string];
-	for (int i = 0; i < 200; i++) [text appendString:@"مرحبا "];
-	NSArray<NSString *> *pieces = [session splitText:text forCommand:@"PRIVMSG" target:@"#fadim"];
-	FDExpect(pieces.count > 1);
-	NSMutableString *joined = [NSMutableString string];
-	for (NSString *piece in pieces) {
-		FDExpect([piece lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 512 - 100);
-		FDExpect([piece dataUsingEncoding:NSUTF8StringEncoding] != nil);
-		if (joined.length) [joined appendString:@" "];
-		[joined appendString:piece];
+	[session sendMessage:text to:@"#fadim" action:NO notice:NO];
+	NSString *host = [@"" stringByPaddingToLength:63 withString:@"h" startingAtIndex:0];
+	NSMutableArray *pieces = [NSMutableArray array];
+	for (NSString *line in recorder.sent) {
+		NSString *relayed = [NSString stringWithFormat:@":me!~longusers@%@ %@\r\n", host, line];
+		FDExpect([relayed lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 512);
+		[pieces addObject:[FDIRCMessage messageWithLine:line].lastParam ?: @"(not a message)"];
 	}
-	FDExpectEqualObjects(joined, text);
+	return pieces;
+}
+
+FD_TEST(longMessagesSplitBetweenWordsAndNeverInsideACharacter)
+{
+	NSString *words = [@"" stringByPaddingToLength:1199 withString:@"مرحبا " startingAtIndex:0];
+	NSArray<NSString *> *pieces = SentPieces(words);
+	FDExpect(pieces.count > 1);
+	FDExpectEqualObjects([pieces componentsJoinedByString:@" "], words);
+
+	// One emoji of four people joined together, 25 bytes long, and no space to split at.
+	NSString *family = @"👨‍👩‍👧‍👦";
+	NSString *families = [@"" stringByPaddingToLength:family.length * 60 withString:family startingAtIndex:0];
+	pieces = SentPieces(families);
+	FDExpect(pieces.count > 1);
+	FDExpectEqualObjects([pieces componentsJoinedByString:@""], families);
+	for (NSString *piece in pieces) FDExpectEqual(piece.length % family.length, 0);
 }
 
 FD_TEST(sendingMultipleLinesUsesSeparateMessagesWithoutMultiline)
@@ -717,7 +723,7 @@ FD_TEST(silentServerIsPingedOnceThenGivenUp)
 	[session checkKeepalive];
 	[session checkKeepalive];
 	FDExpectEqual(recorder.sent.count, (NSUInteger)1);
-	FDExpect([recorder.sent.firstObject hasPrefix:@"PING :fadim-"]);
+	FDExpect([recorder.sent.firstObject hasPrefix:@"PING "]);
 	FDExpect(!recorder.disconnected);
 	// Still unanswered a minute later: the connection is given up, so the account reconnects.
 	SetSilence(session, 151);

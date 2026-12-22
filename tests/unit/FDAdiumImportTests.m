@@ -50,7 +50,7 @@ FD_TEST(ircAccountsComeWithTheirSettingsAndNoPasswords)
 		@"4": @{@"Connect Host": @"irc.example.net", @"Connect Port": @6697, @"IRC:Use SSL": @YES,
 		        @"IRC:Realname": @"A Fan", @"IRC:Encoding": @"not a number", @"Enabled": @YES,
 		        @"Proxy Username": @"proxyuser", @"Some Other Setting": @"left behind",
-		        @"IRC:Commands": @"/join #fadim\n/msg NickServ IDENTIFY hunter2\n/ns identify hunter3\n/quote PASS hunter4\n/msg friend hello"},
+		        @"IRC:Commands": @"/join #fadim\n/msg friend hello"},
 		@"5": @{@"Connect Host": @"login.oscar.aol.com"},
 		@"7": @{@"Connect Host": @"irc.old.example"},
 	} writeToFile:[profile stringByAppendingPathComponent:@"AccountPrefs.plist"] atomically:NO];
@@ -63,8 +63,6 @@ FD_TEST(ircAccountsComeWithTheirSettingsAndNoPasswords)
 	NSDictionary *expected = @{@"Connect Host": @"irc.example.net", @"Connect Port": @6697, @"IRC:Use SSL": @YES,
 	                           @"IRC:Realname": @"A Fan", @"IRC:Commands": @"/join #fadim\n/msg friend hello"};
 	FDExpectEqualObjects(fan.preferences, expected);
-	FDExpectEqual(fan.commandsLeftOut, 3);
-	FDExpect(![fan.preferences.description containsString:@"hunter"]);
 	FDExpectEqualObjects(import.accounts.lastObject.UID, @"oldnick");
 	FDExpectEqualObjects(import.accounts.lastObject.host, @"irc.old.example");
 	FDExpectEqual(import.transcripts.count, 0);
@@ -82,15 +80,21 @@ FD_TEST(ircAccountsComeWithTheirSettingsAndNoPasswords)
 	[NSFileManager.defaultManager removeItemAtPath:older error:NULL];
 }
 
-FD_TEST(connectCommandsThatSendPasswordsAreKnown)
+FD_TEST(connectCommandsThatSendPasswordsAreLeftOut)
 {
-	for (NSString *command in @[@"/msg NickServ IDENTIFY secret", @"/msg nickserv identify me secret", @"/privmsg Q AUTH me secret",
-	                            @"/ns identify secret", @"/quote PASS secret", @"/raw OPER me secret", @"  /msg NS GHOST me secret"]) {
-		if (!FDAdiumImportCommandSendsPassword(command)) FDTestFail(__FILE__, __LINE__, [@"missed: " stringByAppendingString:command]);
-	}
-	for (NSString *command in @[@"/join #fadim", @"/msg friend identify yourself", @"/mode me +x", @"/msg NickServ INFO me", @"", @"/away"]) {
-		if (FDAdiumImportCommandSendsPassword(command)) FDTestFail(__FILE__, __LINE__, [@"wrongly flagged: " stringByAppendingString:command]);
-	}
+	NSArray *secret = @[@"/msg NickServ IDENTIFY hunter2", @"/msg nickserv identify me hunter2", @"/privmsg Q AUTH me hunter2",
+	                    @"/ns identify hunter2", @"/quote PASS hunter2", @"/raw OPER me hunter2", @"  /msg NS GHOST me hunter2"];
+	NSArray *harmless = @[@"/join #fadim", @"/msg friend identify yourself", @"/mode me +x", @"/msg NickServ INFO me", @"", @"/away"];
+	NSString *profile = FDScratchFolder(@"commands");
+	[@{@"Accounts": @[@{@"Type": @"libpurple-IRC", @"Service": @"IRC", @"UID": @"fadimfan", @"ObjectID": @"4"}]}
+		writeToFile:[profile stringByAppendingPathComponent:@"Accounts.plist"] atomically:NO];
+	[@{@"4": @{@"IRC:Commands": [[secret arrayByAddingObjectsFromArray:harmless] componentsJoinedByString:@"\n"]}}
+		writeToFile:[profile stringByAppendingPathComponent:@"AccountPrefs.plist"] atomically:NO];
+
+	FDAdiumImportAccount *account = [[FDAdiumImport alloc] initWithProfile:profile].accounts.firstObject;
+	FDExpectEqualObjects(account.preferences[@"IRC:Commands"], [harmless componentsJoinedByString:@"\n"]);
+	FDExpectEqual(account.commandsLeftOut, secret.count);
+	[NSFileManager.defaultManager removeItemAtPath:profile error:NULL];
 }
 
 FD_TEST(transcriptsAreCopiedPrivatelyWithoutTouchingAdiumOrReplacingFiles)

@@ -523,6 +523,7 @@ typedef NS_ENUM(NSInteger, FDSASLState) {
 	return [string lengthOfBytesUsingEncoding:self.configuration.encoding] ?: [string lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
 }
 
+/// Split text into pieces that fit one PRIVMSG to target.
 - (NSArray<NSString *> *)splitText:(NSString *)text forCommand:(NSString *)command target:(NSString *)target
 {
 	// What the server prepends when relaying: ":nick!user@host COMMAND target :" plus CR LF.
