@@ -31,7 +31,12 @@ Open work:
    WebKit applying each drawn update; see docs/performance.md.
 3. Chats you are not looking at do not show that they hold messages you have not
    seen. Seen on build 142: with ChanServ's tab in front, the ##chat tab behind it
-   gave no sign of new messages. Cause unchecked; no test covers it.
+   gave no sign of new messages. The tab has the right count (`objectCount`), but
+   MMTabBarView draws it only when `showObjectCount` is on, and nothing turns it
+   on; with it on, the count shows. From reading the code only: a mention would not
+   turn the count red, as `AIMessageTabViewItem` calls the color `countColor` and
+   MMTabBarView reads `objectCountColor`. Adium's tab code has both gaps. No test
+   covers either.
 
 ## Requirements
 
