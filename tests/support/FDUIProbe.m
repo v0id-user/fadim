@@ -73,6 +73,9 @@
  *   scroll-members <chat>             scroll the member list from top to bottom and report how long each step took
  *   expect-topic <chat> <text>        fail unless the chat's topic contains the text
  *   expect-unread <chat> <n>          fail unless the chat has n unviewed messages
+ *   wait-tab-count <s> <chat> <n> <grey|red>
+ *                                     wait until the chat's tab draws n unread messages in that color beside its whole
+ *                                     name; 0 none: until it draws no count
  *   expect-flag <chat> <nick> <op|voice|none>
  *   save-text <chat> <file>           write the message view's text to the out folder
  *   stats <label>                     report memory footprint and CPU time used so far, and the
@@ -160,6 +163,11 @@
 #import <objc/runtime.h>
 #import <sys/resource.h>
 #import <sys/sysctl.h>
+
+/// The part of the tab bar's cell that says where the unread count is drawn.
+@protocol FDTabCell
+- (NSRect)objectCounterRectForBounds:(NSRect)bounds;
+@end
 
 /// The Adium objects the probe talks to, declared here so the probe needs none of their headers.
 @interface NSObject (FDProbeAdium)
@@ -315,9 +323,11 @@ static void FDCheckMenu(NSMenu *menu, NSString *path, NSMutableArray<NSString *>
 			if (!acts) [problems addObject:[NSString stringWithFormat:@"nothing implements %@: %@", NSStringFromSelector(item.action), itemPath]];
 		} else {
 			// AppKit leaves an item without an action when the nib names one its target does not have. A heading
-			// has none either; its items are indented below it.
+			// has none either: its items are indented below it, or it is one of macOS's section headers, as in the
+			// Move & Resize menu it adds to Window.
 			NSInteger next = [menu indexOfItem:item] + 1;
 			BOOL heading = next < menu.numberOfItems && [menu itemAtIndex:next].indentationLevel > item.indentationLevel;
+			if (@available(macOS 14.0, *)) heading = heading || item.isSectionHeader;
 			if (!heading) [problems addObject:[@"does nothing: " stringByAppendingString:itemPath]];
 		}
 	}
@@ -649,6 +659,24 @@ static NSArray *FDVisibleViews(Class kind)
 	NSMutableArray *found = [NSMutableArray array];
 	for (NSWindow *window in FDVisibleWindows()) FDCollectViews(window.contentView, kind, found);
 	return found;
+}
+
+/// What the chat's tab draws as its unread count, as wait-tab-count names it.
+static NSString *FDTabCount(id chat)
+{
+	Class kind = NSClassFromString(@"MMAttachedTabBarButton");
+	for (NSButton *tab in kind ? FDVisibleViews(kind) : @[]) {
+		id item = [tab valueForKey:@"tabViewItem"];
+		if (!chat || ![item respondsToSelector:@selector(chat)] || [item valueForKey:@"chat"] != chat) continue;
+		id cell = tab.cell;
+		NSSize title = [(NSAttributedString *)[cell valueForKey:@"attributedStringValue"] size];
+		if (NSWidth([cell titleRectForBounds:tab.bounds]) < floor(title.width)) return @"a cut off name";
+		if (NSWidth([(id<FDTabCell>)cell objectCounterRectForBounds:tab.bounds]) < 1) return @"0 none";
+		NSColor *color = [[tab valueForKey:@"objectCountColor"] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+		return [NSString stringWithFormat:@"%@ %@", [[cell valueForKey:@"attributedObjectCountStringValue"] string],
+		        color.redComponent > color.greenComponent + 0.2 ? @"red" : @"grey"];
+	}
+	return @"no tab";
 }
 
 /// The icon one part of Fadim shows, as wait-icon names it.
@@ -1175,6 +1203,14 @@ static BOOL FDRunIRCLine(NSString *command, NSString *argument, BOOL *handled)
 		NSArray *w = FDWords(argument, 1);
 		NSUInteger count = [FDChat(w[0]) unviewedContentCount];
 		if (count != (NSUInteger)[w[1] integerValue]) FDFail([NSString stringWithFormat:@"%@ has %lu unread, expected %@", w[0], (unsigned long)count, w[1]]);
+	} else if ([command isEqualToString:@"wait-tab-count"]) {
+		NSArray *w = FDWords(argument, 3);
+		NSString *name = w[1], *wanted = [NSString stringWithFormat:@"%@ %@", w[2], w[3]];
+		FDPollProblem([w[0] doubleValue], [NSString stringWithFormat:@"the tab of %@ to show %@", name, wanted], ^NSString *{
+			NSString *shown = FDTabCount(FDChat(name));
+			return [shown isEqualToString:wanted] ? nil : [@"it shows " stringByAppendingString:shown];
+		});
+		return NO;
 	} else if ([command isEqualToString:@"expect-flag"]) {
 		NSArray *w = FDWords(argument, 2);
 		id chat = FDChat(w[0]);

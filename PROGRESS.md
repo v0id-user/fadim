@@ -29,14 +29,6 @@ Open work:
    sleep, Wi-Fi or VPN change has not been tested.
 2. Steady traffic costs about a tenth of a core at eight lines a second, mostly
    WebKit applying each drawn update; see docs/performance.md.
-3. Chats you are not looking at do not show that they hold messages you have not
-   seen. Seen on build 142: with ChanServ's tab in front, the ##chat tab behind it
-   gave no sign of new messages. The tab has the right count (`objectCount`), but
-   MMTabBarView draws it only when `showObjectCount` is on, and nothing turns it
-   on; with it on, the count shows. From reading the code only: a mention would not
-   turn the count red, as `AIMessageTabViewItem` calls the color `countColor` and
-   MMTabBarView reads `objectCountColor`. Adium's tab code has both gaps. No test
-   covers either.
 
 ## Requirements
 
@@ -85,6 +77,7 @@ Open work:
 | Topics | Done | `channel` (`/topic`), `untrusted` (markup in topics) |
 | Modes and ops | Done | `channel` (`+o`); unit `tracksMembersModesNicksAndQuits` |
 | Nick changes and collisions | Done | `channel` (`/nick`); unit `nickCollisionDuringRegistrationTriesAnotherNick` |
+| Unread count on tabs | Done | `channel`: a tab behind another shows how many messages came in, in red once one mentions you, with the channel's whole name beside it; the count goes when you read the tab |
 | Nick completion | Done | `features`: Tab after "compl" puts in "completeme: " at once; the completion list opens only when several nicks match (commit 1f0d5dc) |
 | Highlights | Done | `channel` checks that mentions notify in the background and ordinary messages stay quiet. With app activation simulated, a mention in the active chat stays quiet and one in another tab notifies. Real macOS activation is untested. |
 | Away | Done, untested | AWAY sent once on connect (commit 9a4436a); `away-notify` requested |

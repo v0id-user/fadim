@@ -73,6 +73,8 @@ Fadim starts from Adium 1.5.10.4 and its repository. What is different:
 - In the Renkoo style, a chat that got messages in a tab behind another shows
   the newest one when you come back, instead of scrolling down to it from where
   it was
+- A tab you are not reading shows how many messages came in, in red once one
+  mentions you. The setting for it was on, but the tab bar never drew the count
 - A channel joined in the Renkoo style shows its newest line; it could stop short
   of it when the topic arrived together with the first lines
 - The message view runs on WKWebView. If its web process ends, the view draws

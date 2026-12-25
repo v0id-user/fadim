@@ -240,8 +240,10 @@ static NSString *kMMTabBarButtonOberserverContext = @"MMTabBarView.MMTabBarButto
 }
 
 - (void)setShowObjectCount:(BOOL)newState {
+    CGFloat const oldWidth = self.desiredWidth;
     [self.cell setShowObjectCount:newState];
     [self updateCell];
+    [self _resizeFromWidth:oldWidth];
 }
 
 - (NSInteger)objectCount {
@@ -249,8 +251,10 @@ static NSString *kMMTabBarButtonOberserverContext = @"MMTabBarView.MMTabBarButto
 }
 
 - (void)setObjectCount:(NSInteger)newCount {
+    CGFloat const oldWidth = self.desiredWidth;
     [self.cell setObjectCount:newCount];
     [self updateCell];
+    [self _resizeFromWidth:oldWidth];
 }
 
 - (nullable NSColor *)objectCountColor {
@@ -306,6 +310,13 @@ static NSString *kMMTabBarButtonOberserverContext = @"MMTabBarView.MMTabBarButto
 
 #pragma mark -
 #pragma mark Private Methods
+
+    // Lay the tabs out again when the count took or gave back room, or it would cut the title short.
+- (void)_resizeFromWidth:(CGFloat)oldWidth {
+    if (self.tabBarView.sizeButtonsToFit && self.desiredWidth != oldWidth) {
+        [self.tabBarView setNeedsUpdate:YES];
+    }
+}
 
 - (void)_commonInit {
 

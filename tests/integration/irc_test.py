@@ -910,12 +910,20 @@ def scenario_channel(ctx) -> list[str]:
         "signal reading-channel",
         "wait-text #fadim 20 fadimnew: reading here",
         "expect-events Content_GroupChatMention 2",
+        "wait-tab-count 5 #fadim 0 none",
         "activate peer",
         "signal reading-private",
+        "wait-text #fadim 20 nothing for anyone",
+        "wait-tab-count 5 #fadim 1 grey",
+        "signal counted",
         "wait-text #fadim 20 fadimnew: other tab",
+        "wait-tab-count 5 #fadim 2 red",
+        "snapshot unread",
         "expect-events Content_GroupChatMention 3",
         "expect-notification 10 fadimnew: other tab",
         "expect-no-notification fadimnew: reading here",
+        "activate #fadim",
+        "wait-tab-count 5 #fadim 0 none",
         "irc-disconnect",
         "wait-offline 10",
     ))
@@ -958,6 +966,8 @@ def scenario_channel(ctx) -> list[str]:
         ctx.wait_signal("reading-channel", 60)
         peer.send("PRIVMSG #fadim :fadimnew: reading here")
         ctx.wait_signal("reading-private", 30)
+        peer.send("PRIVMSG #fadim :nothing for anyone")
+        ctx.wait_signal("counted", 30)
         peer.send("PRIVMSG #fadim :fadimnew: other tab")
     except Failure as error:
         failures.append(str(error))

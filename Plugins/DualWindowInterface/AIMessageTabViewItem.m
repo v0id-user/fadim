@@ -186,7 +186,6 @@
 		[self updateTabStatusIcon];
     } else if ([keys containsObject:KEY_UNVIEWED_CONTENT]) {
 		[self setValue:nil forKeyPath:@"objectCount"];
-		[self setValue:nil forKeyPath:@"countColor"];
 	}
 }
 
@@ -368,12 +367,24 @@
 	return 0;
 }
 
-- (void)setCountColor:(NSColor *)color
+//The tab bar draws the count only when this is on
+- (BOOL)showObjectCount
 {
-	//method does nothing; force the tab bindings to reload -countColor	
+	return self.objectCount > 0;
 }
 
-- (NSColor *)countColor
++ (NSSet *)keyPathsForValuesAffectingShowObjectCount
+{
+	return [NSSet setWithObject:@"objectCount"];
+}
+
++ (NSSet *)keyPathsForValuesAffectingObjectCountColor
+{
+	return [NSSet setWithObject:@"objectCount"];
+}
+
+//Red once a message mentions the user
+- (NSColor *)objectCountColor
 {
 	return self.chat.unviewedMentionCount ? [NSColor colorWithCalibratedRed:1.0f green:0.3f blue:0.3f alpha:0.6f] : [NSColor colorWithCalibratedWhite:0.3f alpha:0.6f];
 }
