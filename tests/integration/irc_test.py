@@ -823,6 +823,11 @@ def scenario_channel(ctx) -> list[str]:
         "irc-pref IRC:Use SSL=@bool:0",
         "irc-connect",
         "wait-online 20",
+        "irc-disconnect",
+        "wait-offline 10",
+        # The account is now as it is when Fadim opens: enabled and offline. A person connects it here.
+        "menu File/Connect All Accounts",
+        "wait-online 20",
         "irc-join #fadim",
         "wait-participant #fadim 20 peer",
         "expect-topic #fadim Fadim test topic",

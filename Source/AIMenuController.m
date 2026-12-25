@@ -492,13 +492,8 @@
 	/* Fadim has no updater, takes no donations and has no forum; Contribute and Send Feedback
 	 * repeated Contributing to Fadim and Report a Bug. Nothing ever answered Save As. */
 	for (NSMenuItem *item in @[menuItem_checkForUpdates, menuItem_donate, menuItem_contribute, menuItem_sendFeedback, menuItem_adiumForums, menuItem_saveAs]) {
-		NSMenu *menu = item.menu;
-		[menu removeItem:item];
-		// Drop separators left leading, trailing or doubled.
-		for (NSInteger i = menu.numberOfItems - 1; i >= 0; i--) {
-			if (![menu itemAtIndex:i].isSeparatorItem) continue;
-			if (i == 0 || i == menu.numberOfItems - 1 || [menu itemAtIndex:i - 1].isSeparatorItem) [menu removeItemAtIndex:i];
-		}
+		// Not -[NSMenu removeItem:]: plugins add their items below some of these, as the accounts go below Save As.
+		[self removeMenuItem:item];
 	}
 }
 
