@@ -74,8 +74,8 @@
  *   expect-topic <chat> <text>        fail unless the chat's topic contains the text
  *   expect-unread <chat> <n>          fail unless the chat has n unviewed messages
  *   wait-tab-count <s> <chat> <n> <grey|red>
- *                                     wait until the chat's tab draws n unread messages in that color beside its whole
- *                                     name; 0 none: until it draws no count
+ *                                     wait until the chat's tab draws n unread messages in that color and is just as wide
+ *                                     as its name and count need; 0 none: until it draws no count
  *   expect-flag <chat> <nick> <op|voice|none>
  *   save-text <chat> <file>           write the message view's text to the out folder
  *   stats <label>                     report memory footprint and CPU time used so far, and the
@@ -669,8 +669,10 @@ static NSString *FDTabCount(id chat)
 		id item = [tab valueForKey:@"tabViewItem"];
 		if (!chat || ![item respondsToSelector:@selector(chat)] || [item valueForKey:@"chat"] != chat) continue;
 		id cell = tab.cell;
-		NSSize title = [(NSAttributedString *)[cell valueForKey:@"attributedStringValue"] size];
-		if (NSWidth([cell titleRectForBounds:tab.bounds]) < floor(title.width)) return @"a cut off name";
+		// Narrower cuts the name short; wider means it kept room for a count that has gone.
+		CGFloat needed = [[tab valueForKey:@"desiredWidth"] doubleValue];
+		if (fabs(NSWidth(tab.frame) - needed) > 1)
+			return [NSString stringWithFormat:@"a tab %.0f wide that needs %.0f", NSWidth(tab.frame), needed];
 		if (NSWidth([(id<FDTabCell>)cell objectCounterRectForBounds:tab.bounds]) < 1) return @"0 none";
 		NSColor *color = [[tab valueForKey:@"objectCountColor"] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
 		return [NSString stringWithFormat:@"%@ %@", [[cell valueForKey:@"attributedObjectCountStringValue"] string],
